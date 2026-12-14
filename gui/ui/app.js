@@ -609,7 +609,17 @@
       const row = document.createElement('div');
       row.className = 'remap-item-row';
       row.style.cssText = 'display:flex; justify-content:space-between; padding:3px 0; border-bottom:1px solid #23262f; font-size:11px;';
-      row.innerHTML = `<span style="color:#e79b40; font-weight:600;">${keyInfo ? keyInfo.name : 'Key ' + keyIdx}</span> <span>→</span> <span style="color:#ffffff;">${remap.label}</span>`;
+      const keyLabel = document.createElement('span');
+      keyLabel.style.cssText = 'color:#e79b40; font-weight:600;';
+      keyLabel.textContent = keyInfo ? keyInfo.name : 'Key ' + keyIdx;
+      const arrow = document.createElement('span');
+      arrow.textContent = '→';
+      const targetLabel = document.createElement('span');
+      targetLabel.style.cssText = 'color:#ffffff;';
+      targetLabel.textContent = typeof remap?.label === 'string' ? remap.label : '';
+      row.appendChild(keyLabel);
+      row.appendChild(arrow);
+      row.appendChild(targetLabel);
       remapActiveList.appendChild(row);
     });
   }
