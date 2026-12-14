@@ -54,8 +54,8 @@ While this project was developed and verified on the **Red Square Keyrox TKL** (
    - The GUI uses **native Cocoa / AppKit and WebKit** (~2.8 MB bundle, zero Electron / Node.js runtime).
    - Keep binary dependencies to zero.
 2. **Safety First:**
-   - Always validate checksums before sending reports (`keyrox_calc_checksum`).
-   - Hardware bus resets (`keyrox_reset.m`) should only be triggered on demand or upon system display wake events.
+   - Validate report sizes, supported selectors, buffer lengths and the documented wire layout before sending HID reports. Do not send unverified opcodes to physical hardware.
+   - Hardware bus resets (`keyrox_reset.m`) should be bounded and targeted; verify device health first for automatic recovery. Keep an alternate input device available.
 
 ---
 
@@ -66,8 +66,9 @@ While this project was developed and verified on the **Red Square Keyrox TKL** (
    git checkout -b feature/my-cool-feature
    ```
 2. Test your changes locally (`make test` and `make universal`).
-3. Commit with descriptive messages (e.g. `feat: add support for PID 0x2512`).
-4. Push to your fork and submit a Pull Request.
+3. Document the tested hardware PID, macOS version, architecture and any untested paths. Do not include private data or credentials in logs or dumps.
+4. Commit with descriptive messages (e.g. `feat: add support for PID 0x2512`).
+5. Push to your fork and submit a Pull Request.
 
 ---
 
