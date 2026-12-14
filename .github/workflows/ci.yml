@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     name: Build & Test on macOS
@@ -13,10 +16,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build CLI & Watchdog Daemon
         run: |
           make all
+
+      - name: Run GUI profile rendering regression
+        run: node --test tests/test_remap_render.js
 
       - name: Run Protocol Unit Tests
         run: |

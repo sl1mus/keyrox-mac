@@ -1,0 +1,29 @@
+# Compatibility and validation
+
+This matrix separates build evidence from physical device evidence. It is not a promise of compatibility with every firmware revision.
+
+| Target | Status | Evidence |
+| --- | --- | --- |
+| Red Square Keyrox TKL V2, USB 1a2c:2511 | Maintainer-reported physical testing | [v1.0.5 release](https://github.com/sl1mus/keyrox-mac/releases/tag/v1.0.5) |
+| Intel iMac, macOS Sonoma via OCLP | Maintainer-reported display sleep/wake and recovery testing | [v1.0.7 release](https://github.com/sl1mus/keyrox-mac/releases/tag/v1.0.7) |
+| Apple Silicon and Intel | Automated universal build; not equivalent to physical testing on both architectures | [CI run](https://github.com/sl1mus/keyrox-mac/actions/runs/44999224969) |
+| Keyrox TKL V1, USB 1a2c:1511 | Recognized in code; separate hardware validation not established here | [Protocol header](https://github.com/sl1mus/keyrox-mac/blob/7f59f900e5eba640bf552a7c7c1492a5f9e9a031/keyrox_proto.h) |
+| Other keyboards or firmware variants | Unverified | Do not assume compatibility based only on controller family |
+
+## Known limitations
+
+- USB recovery cannot address a device absent from the USB bus. The underlying cause of complete USB disappearance remains unresolved.
+- Effect brightness does not necessarily reflect the hardware Fn + Esc LED toggle.
+- Custom Matrix dimming relies on the most recent frame applied by the current application version.
+- Watchdog background protection may prevent automatic system sleep.
+- Successful compilation and mocked unit tests do not establish physical-device reliability.
+
+## Safe validation checklist
+
+1. Record OS version, architecture, USB VID/PID and firmware if available; remove serial numbers and personal data from shared logs.
+2. Run `make test` and `make universal` on macOS. Record the commit and return codes.
+3. On a supported device, check read-only status first, with a second input device available.
+4. Test supported lighting modes and profile changes, then check restoration across screen sleep/wake.
+5. Check Watchdog installation, operation and removal, including failure reporting and sleep behavior.
+6. Only test recovery on authorized, non-critical equipment; do not intentionally send undocumented HID commands.
+7. Report pass, fail or not run separately for each case. Avoid claiming support for untested hardware.
