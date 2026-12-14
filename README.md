@@ -8,6 +8,17 @@
 [![Electron Free](https://img.shields.io/badge/Electron-Free%20(Pure%20Cocoa%20%2B%20IOKit)-orange)]()
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
+## English quick start
+
+Keyrox Control is an independent, MIT-licensed macOS GUI and CLI for the Red Square Keyrox TKL USB keyboard. It implements a reverse-engineered HID protocol for lighting, key remapping, profile management and device recovery. The optional Watchdog monitors the device and can attempt USB recovery; it cannot re-enumerate a keyboard that is entirely absent from the USB bus.
+
+- [Download releases](https://github.com/sl1mus/keyrox-mac/releases) or build from source on macOS with Xcode Command Line Tools: `make` and `make -C gui`.
+- Run `make test` on macOS before submitting code changes.
+- See [compatibility and known limitations](docs/COMPATIBILITY.md), [contribution guide](CONTRIBUTING.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
+- Start with read-only `./keyrox-ctl status` on a supported keyboard. Have an alternate input device available before testing USB reset, key remapping or new firmware variants.
+
+The Watchdog is optional and may prevent automatic system sleep while allowing the display to sleep. This is relevant to laptop battery usage. It is not a firmware repair tool.
+
 ![Keyrox Control Panel UI](docs/screenshot.png)
 
 ---
@@ -18,9 +29,7 @@
 
 Однако официальное программное обеспечение существует **исключительно для Windows**. Пользователи macOS оставались без возможности тонкой настройки RGB-подсветки, переназначения клавиш, создания макросов, управления профилями и страдали от зависания контроллера при переходе Mac в режим сна.
 
-**Keyrox Control for macOS (`keyrox-mac`)** — независимая open-source реализация управления клавиатурой, созданная методом реверс-инжиниринга USB HID протокола. Проект предоставляет CLI-утилиту и нативное графическое приложение. Полный функциональный паритет с Windows-утилитой не подтверждён.
-
-**English summary:** Keyrox Control is an MIT-licensed macOS GUI and CLI for Red Square Keyrox TKL keyboards. It provides lighting, key remapping, profile management and a watchdog for USB recovery. Hardware coverage varies by controller and firmware; USB recovery requires the device to remain addressable. See [Contributing](CONTRIBUTING.md) for builds and tests, [Security](SECURITY.md) for responsible reporting, and the [Changelog](CHANGELOG.md) for release history.
+**Keyrox Control for macOS (`keyrox-mac`)** — независимая open-source реализация протокола управления, созданная методом реверс-инжиниринга USB HID. Проект предоставляет CLI-утилиту и графическое приложение на AppKit/WebKit. Полный функциональный паритет с Windows-утилитой и всеми версиями прошивок не подтверждён.
 
 > 📖 **Черновик статьи на Хабре:** [Как я подружил Red Square Keyrox TKL с macOS: реверс-инжиниринг протокола USB HID и нативное приложение без Electron](https://habr.com/ru/sandbox/315182/)
 
@@ -29,12 +38,12 @@
 ## 🚀 Основные возможности
 
 - 🔄 **Автоматическое считывание настроек (Hardware Sync):** При запуске приложение мгновенно определяет текущее состояние клавиатуры из контроллера (активный профиль, режим, яркость, скорость) — никаких дефолтных заглушек.
-- 💡 **Панель подсветки (Panel LED):** 19 динамических эффектов (Статичный, Дыхание, Волна, Спектр, Рябь, Дождь, Радар, Звезды, Реактивный и др.), выбор направления волны, скорости (0..4) и яркости (0..4).
+- 💡 **Панель подсветки (Panel LED):** Выбор поддерживаемых эффектов (Статичный, Дыхание, Волна, Спектр, Дождь, Звезды и др.); доступность зависит от аппаратной реализации, выбор направления волны, скорости (0..4) и яркости (0..4).
 - 🎨 **Поклавишная настройка (Custom Matrix):** Интерактивная 87-клавишная визуализация с поддержкой группового выделения (Все, WASD + Стрелки, F-ряд, Цифры), палитры RGB и покадровой заливки.
 - 🔀 **Переназначение клавиш (Key Remap):** Назначение любых одиночных кнопок, мультимедиа-функций (Play/Pause, громкость, треки, браузер, калькулятор), шорткатов macOS, пользовательских макросов или полное отключение клавиши.
 - 💾 **Управление профилями (P1 — P4):** Мгновенное переключение профилей, запись во внутреннюю энергонезависимую Flash-память контроллера, дублирование на диск (`~/Library/Application Support/Keyrox/profiles.json`) и уведомления в виде Toast.
 - ⚡ **Аппаратный перезапуск USB (Hardware Bus Reset):** Команда `keyrox-ctl revive` (и кнопка в GUI) отправляет низкоуровневый импульс сброса шины USB (SE0 bus reset) через `IOUSBHostDevice` в ядро macOS для перезагрузки зависшего микроконтроллера без физического переподключения (при активном USB-линке).
-- 🪟 **Нативный macOS UX:** Компактный размер (~2.8 МБ), использование нативных Cocoa/AppKit и WebKit (без Electron/Node.js), поддержка свободного перетаскивания окна за шапку и плавная анимация.
+- 🪟 **Нативный macOS UX:** Компактный размер (~2.8 МБ), без Electron/Node.js, поддержка свободного перетаскивания окна за шапку и плавная анимация.
 - 🛡️ **Фоновая защита и яркость при сне экрана (keyrox-watchdog):** служба проверяет ответ клавиатуры каждые 5 секунд. После трёх последовательных ошибок выполняет USB-восстановление с повторными попытками через 30 секунд. Запросы к драйверу имеют ограничение времени, приложение, CLI и служба координируют доступ к HID. При засыпании экрана яркость снижается до минимального ненулевого уровня, при пробуждении восстанавливается прежняя. Для Custom Matrix сохраняются цвета и поклавишная яркость последнего кадра, отправленного этой версией приложения. Служба удерживает ограничение автоматического сна системы, экран может засыпать.
 
 ---
@@ -48,7 +57,7 @@
 ### 1. Требования
 - macOS 12 Monterey, macOS 13 Ventura, macOS 14 Sonoma, macOS 15 Sequoia (или новее).
 - Архитектура: Apple Silicon (M1/M2/M3/M4) или Intel x86_64.
-- Клавиатура: Red Square Keyrox TKL (VID: `1a2c`, PID: `2511`).
+- Клавиатура: Red Square Keyrox TKL (VID: `1a2c`, PID: `2511` / `1511`). Аппаратная проверка подробно описана в [матрице совместимости](docs/COMPATIBILITY.md).
 
 ### 2. Сборка из исходников и установка графического приложения
 ```bash
@@ -198,6 +207,10 @@ keyrox-ctl/
 Пулл-реквесты, issue и предложения приветствуются! Если у вас другая модель Red Square (Keyrox Classic, Keyrox 60%, Redeemer) или другая версия прошивки — присылайте дампы и фидбек! Подробнее в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
+
+## Security and release history / Безопасность и история версий
+
+See [SECURITY.md](SECURITY.md) for private vulnerability reporting and [CHANGELOG.md](CHANGELOG.md) for release history. / Для сообщений об уязвимостях и истории изменений см. соответствующие документы.
 
 ## 📄 Лицензия
 Проект распространяется под лицензией **MIT**. Подробности в файле [LICENSE](LICENSE).

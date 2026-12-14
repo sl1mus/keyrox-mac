@@ -1,29 +1,32 @@
 # Changelog
 
-Release history based on published GitHub releases and corresponding commit messages. See [Releases](https://github.com/sl1mus/keyrox-mac/releases) for original notes.
+This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
-## Unreleased
+## [Unreleased]
+- Render imported remapping labels as text and add a regression test.
+- Clarify hardware compatibility, recovery limitations and contributor safety guidance.
+- Document private security reporting and release history.
+- Provide an English quick start.
 
-- Render imported remapping labels as plain text.
-- Clarify documented compatibility and limitations.
-- Add a security reporting policy and release history.
+## [v1.0.7](https://github.com/sl1mus/keyrox-mac/releases/tag/v1.0.7) — 2026-11-22
+- Use display sleep/wake notifications with a settling delay for brightness changes.
+- Run USB presence probes in a separate process with a timeout.
+- Add a USB re-enumeration fallback after an unsuccessful reset.
+- Add Watchdog regression checks for timeouts, missing devices, recovery and rapid screen transitions.
 
-## v1.0.7 — 2026-11-22
+## [v1.0.5](https://github.com/sl1mus/keyrox-mac/releases/tag/v1.0.5) — 2026-11-17
+- Add display sleep dimming and brightness restoration.
+- Coordinate GUI, CLI and Watchdog HID operations.
+- Add bounded worker checks and health-based automatic recovery.
 
-- Stabilize display-sleep dimming and add a USB recovery fallback.
+## [v1.0.3](https://github.com/sl1mus/keyrox-mac/releases/tag/v1.0.3) — 2026-11-17
+- Correct effect selection and matrix packet encoding.
+- Improve profile index synchronization and flash save sequencing.
+- Expand protocol regression tests.
 
-## v1.0.5 — 2026-11-17
+## [v1.0.1](https://github.com/sl1mus/keyrox-mac/releases/tag/v1.0.1) — 2026-11-14
+- Introduce the optional background Watchdog, GUI setup and CLI service commands.
+- Add automatic recovery on wake (subsequently refined in later versions).
 
-- Harden watchdog and restore backlight across display sleep.
-
-## v1.0.3 — 2026-11-17
-
-- Fix effect selection opcodes, matrix streaming and UI synchronization.
-
-## v1.0.1 — 2026-11-14
-
-- See the original release notes.
-
-## v1.0.0 — 2026-11-14
-
-- Initial published release.
+## [v1.0.0](https://github.com/sl1mus/keyrox-mac/releases/tag/v1.0.0) — 2026-11-14
+- Initial public release: macOS GUI, CLI, lighting controls, remapping and USB recovery.

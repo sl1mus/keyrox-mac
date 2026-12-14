@@ -1,17 +1,23 @@
 # Security policy
 
-## Supported versions
+## Scope and supported versions
 
-Security fixes target the current main branch and latest release. Earlier releases are not actively maintained. This project is independent of the keyboard vendor.
+Please report issues in the current released version and current main branch of Keyrox Control. Earlier versions may contain already corrected defects. This is a volunteer-maintained project; no response or patch deadline is guaranteed.
 
-## Reporting
+Relevant areas include HID input validation, USB recovery, the local WebKit-to-native bridge, Watchdog installation and removal, local files and release integrity.
 
-Please use GitHub's private vulnerability reporting feature if available, or contact the maintainer privately through the contact information on the GitHub profile. If no private channel is available, open a public issue requesting a private contact channel without including vulnerability details, credentials or sensitive diagnostic data.
+## Reporting a vulnerability
 
-Include the affected revision, macOS version, keyboard VID/PID and firmware if known, expected and actual behavior, and sanitized reproduction steps. Do not share personal paths, profile contents, secrets or device identifiers unnecessarily. There is no guaranteed response time.
+Use GitHub's [private vulnerability reporting](https://github.com/sl1mus/keyrox-mac/security/advisories/new) if enabled. If it is unavailable, contact the maintainer through an existing private communication channel. A public issue may request a private reporting channel, but must not contain exploit details, credentials, personal information or sensitive diagnostic dumps.
 
-## Safety and scope
+Include the version or commit, operating system, architecture, keyboard VID/PID where relevant, expected and actual behavior, potential impact and a minimal safe reproduction. Use only equipment and accounts you are authorized to test. Prefer mocked HID input for malformed reports.
 
-Keyrox communicates directly with hardware and can change persistent keyboard settings. Test unfamiliar firmware and protocol changes on hardware you own; use non-mutating checks first. Do not run installation commands with sudo unless explicitly required and reviewed. Hardware recovery is not guaranteed when the device disappears from the USB bus.
+Do not publish sensitive technical details before the maintainer has had an opportunity to assess and address them.
 
-Automated tests do not establish hardware compatibility or absence of vulnerabilities.
+## Operational precautions
+
+- Use the published repository and release artifacts; verify hashes when supplied.
+- Do not use experimental USB commands on production or unattended systems.
+- Keep an alternate input device available while testing recovery or remapping.
+- Review the [compatibility notes](docs/COMPATIBILITY.md) and Watchdog sleep behavior before enabling background protection.
+- Report installation or recovery failures rather than repeatedly resetting an unresponsive device.
