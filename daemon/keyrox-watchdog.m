@@ -17,6 +17,11 @@
 
 static IOPMAssertionID gSystemAssertionID = kIOPMNullAssertionID;
 static dispatch_source_t gTimer = NULL;
+static dispatch_source_t gInterruptSource = NULL, gTerminateSource = NULL;
+/* USB work and device state belong to this serial queue. Main owns scheduling only. */
+static dispatch_queue_t gWorkQueue = NULL;
+static BOOL gHealthPending = NO, gHealthAgain = NO, gStopping = NO;
+static BOOL gManagePower = NO;
 static BOOL gKeyboardConnected = NO;
 static BOOL gDisplayIsSleeping = NO;
 static BOOL gBrightnessSynchronized = NO;
@@ -89,11 +94,13 @@ static int runWorker(NSString *argument, NSTimeInterval timeout) {
     NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + timeout;
     while (task.running && NSProcessInfo.processInfo.systemUptime < deadline) usleep(20000);
     if (task.running) {
-        kill(task.processIdentifier, SIGKILL);
+        if (kill(task.processIdentifier, SIGKILL) != 0 && task.running) {
+            logMessage("[-] Could not terminate timed-out USB worker");
+        }
         logMessage("Worker %s timed out after %.0f seconds", argument.UTF8String, timeout);
         return -1;
     }
-    return task.terminationStatus;
+    return task.terminationReason == NSTaskTerminationReasonExit ? task.terminationStatus : -1;
 }
 
 static void syncDisplayBrightness(void) {
@@ -130,7 +137,7 @@ static void displaySleepChanged(BOOL sleeping) {
     gDisplayIsSleeping = sleeping;
     gBrightnessSynchronized = NO;
     gDisplaySettleUntil = NSProcessInfo.processInfo.systemUptime + 1;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    if (gWorkQueue) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), gWorkQueue, ^{
         syncDisplayBrightness();
     });
 }
@@ -178,11 +185,52 @@ static void checkKeyboardHealth(void) {
     syncDisplayBrightness();
 }
 
-static void signalHandler(int sig) {
-    logMessage("Received signal %d; terminating cleanly...", sig);
+/* Main queue only. Coalesce timer/wake requests; never queue unlimited USB probes. */
+static void requestHealthCheck(void) {
+    if (gStopping || !gWorkQueue) return;
+    if (gHealthPending) { gHealthAgain = YES; return; }
+    gHealthPending = YES;
+    dispatch_async(gWorkQueue, ^{
+        @autoreleasepool {
+            checkKeyboardHealth();
+            if (gManagePower) {
+                if (gKeyboardConnected) createPowerAssertions();
+                else releasePowerAssertions();
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            gHealthPending = NO;
+            BOOL again = gHealthAgain;
+            gHealthAgain = NO;
+            if (again) requestHealthCheck();
+        });
+    });
+}
+
+static void requestDisplayChange(BOOL sleeping) {
+    if (gStopping || !gWorkQueue) return;
+    dispatch_async(gWorkQueue, ^{ displaySleepChanged(sleeping); });
+}
+
+static void stopSupervisor(int sig) {
+    if (gStopping) return;
+    gStopping = YES;
+    logMessage("Received signal %d; shutting down watchdog", sig);
     if (gTimer) dispatch_source_cancel(gTimer);
-    releasePowerAssertions();
-    exit(0);
+    /* Finish the current bounded worker before releasing the assertion. */
+    dispatch_async(gWorkQueue, ^{
+        releasePowerAssertions();
+        dispatch_async(dispatch_get_main_queue(), ^{ exit(0); });
+    });
+}
+
+static dispatch_source_t installSignalSource(int sig) {
+    signal(sig, SIG_IGN);
+    dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, sig, 0,
+                                                       dispatch_get_main_queue());
+    dispatch_source_set_event_handler(source, ^{ stopSupervisor(sig); });
+    dispatch_resume(source);
+    return source;
 }
 
 int main(int argc, const char *argv[]) {
@@ -213,10 +261,10 @@ int main(int argc, const char *argv[]) {
         logMessage("Target: VID 0x1A2C, PID 0x2511 / 0x1511 (Red Square Keyrox TKL)");
         logMessage("Heartbeat every 5 seconds; recovery after 3 failures; retry cooldown 30 seconds");
 
-        signal(SIGINT, signalHandler);
-        signal(SIGTERM, signalHandler);
-
-        createPowerAssertions();
+        gWorkQueue = dispatch_queue_create("io.github.sl1mus.keyrox.watchdog.work", DISPATCH_QUEUE_SERIAL);
+        gManagePower = YES;
+        gInterruptSource = installSignalSource(SIGINT);
+        gTerminateSource = installSignalSource(SIGTERM);
 
         // Use actual screen sleep/wake notifications. Generic power transitions
         // also occur while a display is awake and must not drive keyboard dimming.
@@ -229,7 +277,7 @@ int main(int argc, const char *argv[]) {
                                queue:[NSOperationQueue mainQueue]
                           usingBlock:^(NSNotification *note) {
             (void)note;
-            displaySleepChanged(YES);
+            requestDisplayChange(YES);
         }];
 
         [wsCenter addObserverForName:NSWorkspaceScreensDidWakeNotification
@@ -237,9 +285,8 @@ int main(int argc, const char *argv[]) {
                                queue:[NSOperationQueue mainQueue]
                           usingBlock:^(NSNotification *note) {
             (void)note;
-            displaySleepChanged(NO);
-            createPowerAssertions();
-            checkKeyboardHealth();
+            requestDisplayChange(NO);
+            requestHealthCheck();
         }];
 
         [wsCenter addObserverForName:NSWorkspaceDidWakeNotification
@@ -248,13 +295,12 @@ int main(int argc, const char *argv[]) {
                           usingBlock:^(NSNotification *note) {
             (void)note;
             logMessage("System woke up (NSWorkspaceDidWakeNotification)");
-            displaySleepChanged(displaysAreAsleep());
-            createPowerAssertions();
-            checkKeyboardHealth();
+            requestDisplayChange(displaysAreAsleep());
+            requestHealthCheck();
         }];
 
-        // Initial health check
-        checkKeyboardHealth();
+        // Initial health check is asynchronous; notification delivery stays responsive.
+        requestHealthCheck();
 
         // Five-second health check and retry of pending brightness synchronization
         gTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
@@ -265,7 +311,7 @@ int main(int argc, const char *argv[]) {
             1 * NSEC_PER_SEC
         );
         dispatch_source_set_event_handler(gTimer, ^{
-            checkKeyboardHealth();
+            requestHealthCheck();
         });
         dispatch_resume(gTimer);
 

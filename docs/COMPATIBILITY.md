@@ -15,7 +15,7 @@ This matrix separates build evidence from physical device evidence. It is not a 
 - USB recovery cannot address a device absent from the USB bus. The underlying cause of complete USB disappearance remains unresolved.
 - Effect brightness does not necessarily reflect the hardware Fn + Esc LED toggle.
 - Custom Matrix dimming relies on the most recent frame applied by the current application version.
-- Watchdog background protection may prevent automatic system sleep.
+- Watchdog background protection prevents automatic idle system sleep while the last health check confirms a responding keyboard; the assertion is released on a failed or absent-device check.
 - Successful compilation and mocked unit tests do not establish physical-device reliability.
 
 ## Safe validation checklist

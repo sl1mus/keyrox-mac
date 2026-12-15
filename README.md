@@ -17,7 +17,7 @@ Keyrox Control is an independent, MIT-licensed macOS GUI and CLI for the Red Squ
 - See [compatibility and known limitations](docs/COMPATIBILITY.md), [contribution guide](CONTRIBUTING.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
 - Start with read-only `./keyrox-ctl status` on a supported keyboard. Have an alternate input device available before testing USB reset, key remapping or new firmware variants.
 
-The Watchdog is optional and may prevent automatic system sleep while allowing the display to sleep. This is relevant to laptop battery usage. It is not a firmware repair tool.
+The Watchdog is optional and may prevent automatic system sleep while the keyboard responds to health checks, while allowing the display to sleep. This is relevant to laptop battery usage. It is not a firmware repair tool.
 
 ![Keyrox Control Panel UI](docs/screenshot.png)
 
@@ -44,7 +44,7 @@ The Watchdog is optional and may prevent automatic system sleep while allowing t
 - 💾 **Управление профилями (P1 — P4):** Мгновенное переключение профилей, запись во внутреннюю энергонезависимую Flash-память контроллера, дублирование на диск (`~/Library/Application Support/Keyrox/profiles.json`) и уведомления в виде Toast.
 - ⚡ **Аппаратный перезапуск USB (Hardware Bus Reset):** Команда `keyrox-ctl revive` (и кнопка в GUI) отправляет низкоуровневый импульс сброса шины USB (SE0 bus reset) через `IOUSBHostDevice` в ядро macOS для перезагрузки зависшего микроконтроллера без физического переподключения (при активном USB-линке).
 - 🪟 **Нативный macOS UX:** Компактный размер (~2.8 МБ), без Electron/Node.js, поддержка свободного перетаскивания окна за шапку и плавная анимация.
-- 🛡️ **Фоновая защита и яркость при сне экрана (keyrox-watchdog):** служба проверяет ответ клавиатуры каждые 5 секунд. После трёх последовательных ошибок выполняет USB-восстановление с повторными попытками через 30 секунд. Запросы к драйверу имеют ограничение времени, приложение, CLI и служба координируют доступ к HID. При засыпании экрана яркость снижается до минимального ненулевого уровня, при пробуждении восстанавливается прежняя. Для Custom Matrix сохраняются цвета и поклавишная яркость последнего кадра, отправленного этой версией приложения. Служба удерживает ограничение автоматического сна системы, экран может засыпать.
+- 🛡️ **Фоновая защита и яркость при сне экрана (keyrox-watchdog):** служба проверяет ответ клавиатуры каждые 5 секунд. После трёх последовательных ошибок выполняет USB-восстановление с повторными попытками через 30 секунд. Запросы к драйверу имеют ограничение времени, приложение, CLI и служба координируют доступ к HID. При засыпании экрана яркость снижается до минимального ненулевого уровня, при пробуждении восстанавливается прежняя. Для Custom Matrix сохраняются цвета и поклавишная яркость последнего кадра, отправленного этой версией приложения. Служба удерживает ограничение автоматического сна системы при подтверждённой работоспособности клавиатуры, экран может засыпать. При ошибке проверки или отсутствии устройства ограничение снимается.
 
 ---
 
