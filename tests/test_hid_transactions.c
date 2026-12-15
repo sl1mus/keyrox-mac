@@ -153,7 +153,7 @@ static void stress(void) {
     balanced();
     assert(CFDictionaryGetCount(preferences)==0);
     assert(lock_total-lock_start==unlock_total-unlock_start);
-    printf("PASS: HID stress operations=20000 success=%u injected=%u denied=%u sleep_cycles=%u matrix_cycles=1000 locks=%llu unlocks=%llu transport_calls=%llu\\n",
+    printf("PASS: HID stress operations=20000 success=%u injected=%u denied=%u sleep_cycles=%u matrix_cycles=1000 locks=%llu unlocks=%llu transport_calls=%llu\n",
         successful,injected,denied,cycles,(unsigned long long)(lock_total-lock_start),
         (unsigned long long)(unlock_total-unlock_start),(unsigned long long)(transport_total-transport_start));
 }

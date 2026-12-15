@@ -31,7 +31,7 @@ int main(void) {
             assert(KRRunTask(@"/usr/bin/false", @[], 3, NULL)!=0);
         }
         unsigned fd_after=count_open_fds();
-        printf("SERVICE_FD_STRESS before=%u after=%u launches=200\\n",fd_before,fd_after);
+        printf("SERVICE_FD_STRESS before=%u after=%u launches=200\n",fd_before,fd_after);
         assert(fd_after<=fd_before);
         puts("PASS: no net increase in low-number descriptors after 200 service subprocesses");
         NSString *home = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Keyrox test & '%@", NSUUID.UUID.UUIDString]];
