@@ -13,6 +13,8 @@ xcrun clang "${flags[@]}" -I. tests/test_hid_transactions.c keyrox_proto.c -fram
 "$work/hid"
 xcrun clang "${flags[@]}" -fobjc-arc -I. tests/test_service.m -framework Foundation -o "$work/service"
 "$work/service"
+xcrun clang "${flags[@]}" -fobjc-arc -I. tests/test_lifecycle.m -framework Foundation -o "$work/lifecycle"
+"$work/lifecycle"
 # Clang analyzer covers production source, not a copied implementation.
 xcrun clang --analyze -Xanalyzer -analyzer-output=text -Wall -Wextra -I. keyrox_hid.c -o "$work/hid.plist" 2>&1 | tee "$work/hid-analysis.log"
 xcrun clang --analyze -Xanalyzer -analyzer-output=text -Wall -Wextra -fobjc-arc -I. keyrox_service.m -o "$work/service.plist" 2>&1 | tee "$work/service-analysis.log"

@@ -3,6 +3,7 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Coordinate GUI shutdown with HID and service work: reject new operations, skip queued work, wait asynchronously for admitted work, and close HID on its owning queue. Remove wake observers and WebKit message handler; cancel pending update request.
 - Enforce consistent unsigned decimal syntax for numeric lighting mode arguments; add portable sanitizer, static-analysis, fuzzing and coverage checks.
 - Replace unverified bundled font and keyboard background with system font and CSS; use an explicit bundle resource allowlist.
 - Build and verify a candidate universal DMG in CI without publishing it, including ad-hoc signature integrity, both architectures, resource inventory and content hashes.
