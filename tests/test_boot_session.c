@@ -10,6 +10,8 @@ int main(void) {
     assert(!keyrox_valid_boot_id("12345678-1234-1234-1234-123456789abz"));
     assert(!keyrox_valid_boot_id("12345678_1234-1234-1234-123456789abc"));
     assert(!keyrox_valid_boot_id(NULL));
+    assert(!keyrox_valid_boot_id(""));
+    assert(!keyrox_valid_boot_id("short"));
     assert(keyrox_read_boot_id(first));
     assert(keyrox_read_boot_id(second));
     assert(strcmp(first,second)==0);

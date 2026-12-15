@@ -7,7 +7,7 @@
 enum { KR_BOOT_ID_LENGTH = 36 };
 
 static inline bool keyrox_valid_boot_id(const char boot[KR_BOOT_ID_LENGTH + 1]) {
-    if (!boot || boot[KR_BOOT_ID_LENGTH] != 0) return false;
+    if (!boot) return false;
     bool nonzero = false;
     for (unsigned i = 0; i < KR_BOOT_ID_LENGTH; ++i) {
         char c = boot[i];
@@ -19,7 +19,7 @@ static inline bool keyrox_valid_boot_id(const char boot[KR_BOOT_ID_LENGTH + 1]) 
             if (c != '0') nonzero = true;
         }
     }
-    return nonzero;
+    return nonzero && boot[KR_BOOT_ID_LENGTH] == 0;
 }
 /* Returns false rather than inventing an identity on an unsupported host. */
 static inline bool keyrox_read_boot_id(char out[KR_BOOT_ID_LENGTH + 1]) {

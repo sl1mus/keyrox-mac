@@ -451,7 +451,7 @@ static CFDataRef copy_scoped_backlight(CFStringRef key, const uint8_t scope[KR_S
     CFDataRef result = NULL;
     CFIndex length = CFDataGetLength(raw);
     const UInt8 *bytes = CFDataGetBytePtr(raw);
-    if (length > KR_SCOPE_LENGTH && length <= KR_SCOPE_LENGTH + 1 + sizeof(keyrox_packet_t) &&
+    if (length > KR_SCOPE_LENGTH && length <= (CFIndex)(KR_SCOPE_LENGTH + 1 + sizeof(keyrox_packet_t)) &&
         memcmp(bytes, scope, KR_SCOPE_LENGTH) == 0)
         result = CFDataCreate(kCFAllocatorDefault, bytes + KR_SCOPE_LENGTH, length - KR_SCOPE_LENGTH);
     CFRelease(raw);
@@ -460,7 +460,7 @@ static CFDataRef copy_scoped_backlight(CFStringRef key, const uint8_t scope[KR_S
 static int save_scoped_backlight(CFStringRef key, const uint8_t scope[KR_SCOPE_LENGTH], CFDataRef data) {
     if (!data) return save_backlight_data(key, NULL);
     CFIndex n = CFDataGetLength(data);
-    if (n <= 0 || n > 1 + sizeof(keyrox_packet_t)) return -1;
+    if (n <= 0 || n > (CFIndex)(1 + sizeof(keyrox_packet_t))) return -1;
     UInt8 buffer[KR_SCOPE_LENGTH + 1 + sizeof(keyrox_packet_t)];
     memcpy(buffer, scope, KR_SCOPE_LENGTH);
     memcpy(buffer + KR_SCOPE_LENGTH, CFDataGetBytePtr(data), n);
