@@ -245,7 +245,9 @@ int main(int argc, const char *argv[]) {
         if (argc > 1 && strcmp(argv[1], "--probe") == 0) {
             int target = keyrox_usb_target_status(NULL);
             if (target != KR_TARGET_OK) return target;
-            keyrox_device_t *dev = keyrox_open();
+            int open_status;
+            keyrox_device_t *dev = keyrox_open_with_status(&open_status);
+            if (!dev) return open_status == KR_TARGET_ABSENT ? 1 : open_status;
             int result = keyrox_get_status(dev, NULL, NULL, NULL, NULL, NULL, 0);
             keyrox_close(dev);
             return result == 0 ? 0 : 1;

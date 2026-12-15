@@ -66,10 +66,12 @@ static bool hid_belongs_to_usb(IOHIDDeviceRef device, uint64_t usb_id) {
     return false;
 }
 
-keyrox_device_t *keyrox_open(void) {
+keyrox_device_t *keyrox_open_with_status(int *open_status) {
+    if (open_status) *open_status = KR_TARGET_UNKNOWN;
     uint64_t usb_id = 0;
     int target = keyrox_usb_target_status(&usb_id);
     if (!keyrox_target_matches(target, usb_id, usb_id)) {
+        if (open_status && target != KR_TARGET_OK) *open_status = target;
         fprintf(stderr, "[-] No unique verified Keyrox USB target (status=%d)\n", target);
         return NULL;
     }
@@ -120,6 +122,7 @@ keyrox_device_t *keyrox_open(void) {
         dev_ref = (IOHIDDeviceRef)value;
     }
     if (!dev_ref || !hid_belongs_to_usb(dev_ref, usb_id)) {
+        if (open_status && count != 1) *open_status = keyrox_target_count(count > 1 ? 2 : 0, true);
         fprintf(stderr, "[-] HID target ambiguous or not associated with selected USB device\n");
         CFRelease(dev_set);
         IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
@@ -140,8 +143,11 @@ keyrox_device_t *keyrox_open(void) {
     kdev->manager = manager;
     kdev->device = dev_ref;
     kdev->usb_registry_id = usb_id;
+    if (open_status) *open_status = KR_TARGET_OK;
     return kdev;
 }
+
+keyrox_device_t *keyrox_open(void) { return keyrox_open_with_status(NULL); }
 
 void keyrox_close(keyrox_device_t *dev) {
     if (!dev) return;
@@ -769,8 +775,9 @@ int keyrox_probe_locked(uint64_t expected_usb_id) {
     int target = keyrox_usb_target_status(&current);
     if (target == KR_TARGET_ABSENT) return -1;
     if (!keyrox_target_matches(target, expected_usb_id, current)) return -6;
-    keyrox_device_t *dev = keyrox_open();
-    if (!dev) return -1;
+    int open_status;
+    keyrox_device_t *dev = keyrox_open_with_status(&open_status);
+    if (!dev) return open_status == KR_TARGET_ABSENT ? -1 : -6;
     if (dev->usb_registry_id != expected_usb_id) {
         keyrox_close(dev);
         return -6;
