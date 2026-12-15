@@ -20,4 +20,25 @@ static inline BOOL KRValidSnapshotName(id name) {
                                options:NSRegularExpressionSearch];
     return range.location == 0 && range.length == [name length];
 }
+/* Compare stable numeric versions, not arbitrary unequal strings. */
+static inline NSArray<NSNumber *> *KRVersionParts(id raw) {
+    if (![raw isKindOfClass:[NSString class]] || [raw length] > 32) return nil;
+    NSString *s = raw;
+    if ([s hasPrefix:@"v"]) s = [s substringFromIndex:1];
+    NSRange match = [s rangeOfString:@"^[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}$" options:NSRegularExpressionSearch];
+    if (match.location != 0 || match.length != s.length) return nil;
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSString *part in [s componentsSeparatedByString:@"."]) [parts addObject:@(part.integerValue)];
+    return parts;
+}
+static inline BOOL KRCompareVersions(id latest, id installed, NSComparisonResult *result) {
+    NSArray *a = KRVersionParts(latest), *b = KRVersionParts(installed);
+    if (!a || !b || !result) return NO;
+    *result = NSOrderedSame;
+    for (NSUInteger i=0; i<3; ++i) {
+        NSComparisonResult c = [a[i] compare:b[i]];
+        if (c != NSOrderedSame) { *result = c; break; }
+    }
+    return YES;
+}
 #endif

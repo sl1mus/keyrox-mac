@@ -706,52 +706,30 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSHTTPURLResponse *httpResp = (NSHTTPURLResponse *)response;
-            if (error || (httpResp && httpResp.statusCode == 404)) {
-                NSAlert *alert = [[NSAlert alloc] init];
-                alert.messageText = @"Проверка обновлений Keyrox";
-                alert.informativeText = @"Установлена актуальная версия: v1.0.7 (macOS Universal ARM64/x86_64).\n\n"
-                                         @"Репозиторий проекта: github.com/sl1mus/keyrox-mac\n"
-                                         @"Вы можете открыть страницу релизов на GitHub для просмотра истории и новостей.";
-                [alert addButtonWithTitle:@"Открыть GitHub Релизы"];
-                [alert addButtonWithTitle:@"Закрыть"];
-                if ([alert runModal] == NSAlertFirstButtonReturn) {
-                    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/sl1mus/keyrox-mac/releases"]];
-                }
-                return;
+            NSString *installed = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+            NSDictionary *json = nil;
+            if (!error && [response isKindOfClass:NSHTTPURLResponse.class] &&
+                [(NSHTTPURLResponse *)response statusCode] == 200 && data.length > 0 && data.length <= 1024 * 1024) {
+                id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if ([parsed isKindOfClass:NSDictionary.class]) json = parsed;
             }
-
-            if (httpResp && httpResp.statusCode == 200 && data) {
-                NSError *jsonErr = nil;
-                NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
-                NSString *latestTag = json[@"tag_name"] ?: @"";
-                NSString *htmlUrl = json[@"html_url"] ?: @"https://github.com/sl1mus/keyrox-mac/releases";
-                NSString *releaseName = json[@"name"] ?: latestTag;
-
-                NSString *currentVer = @"v1.0.7";
-                if ([latestTag length] > 0 && ![latestTag isEqualToString:currentVer]) {
-                    NSAlert *alert = [[NSAlert alloc] init];
-                    alert.messageText = [NSString stringWithFormat:@"Доступно обновление: %@", latestTag];
-                    alert.informativeText = [NSString stringWithFormat:@"Вышла новая версия Keyrox (%@).\nУстановленная версия: %@.\n\nХотите перейти на GitHub для загрузки?", releaseName, currentVer];
-                    [alert addButtonWithTitle:@"Скачать обновление"];
-                    [alert addButtonWithTitle:@"Позже"];
-                    if ([alert runModal] == NSAlertFirstButtonReturn) {
-                        [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:htmlUrl]];
-                    }
-                } else {
-                    NSAlert *alert = [[NSAlert alloc] init];
-                    alert.messageText = @"У вас актуальная версия";
-                    alert.informativeText = [NSString stringWithFormat:@"Keyrox %@ — установлена самая последняя версия приложения.", currentVer];
-                    [alert addButtonWithTitle:@"Отлично"];
-                    [alert runModal];
-                }
+            NSComparisonResult comparison;
+            BOOL known = KRCompareVersions(json[@"tag_name"], installed, &comparison);
+            NSAlert *alert = [NSAlert new];
+            if (!known) {
+                alert.messageText = @"Не удалось проверить обновления";
+                alert.informativeText = @"Ответ GitHub отсутствует или версия не распознана.";
+            } else if (comparison == NSOrderedDescending) {
+                alert.messageText = [NSString stringWithFormat:@"Доступно обновление: %@", json[@"tag_name"]];
+                alert.informativeText = [NSString stringWithFormat:@"Установленная версия: %@", installed];
             } else {
-                NSAlert *alert = [[NSAlert alloc] init];
-                alert.messageText = @"Keyrox Control v1.0.7";
-                alert.informativeText = @"Не удалось связаться с сервером обновлений. Проверьте подключение к сети.";
-                [alert addButtonWithTitle:@"ОК"];
-                [alert runModal];
+                alert.messageText = comparison == NSOrderedSame ? @"Установлена последняя стабильная версия" : @"Установленная версия новее опубликованной";
+                alert.informativeText = [NSString stringWithFormat:@"Установлено: %@; опубликовано: %@", installed, json[@"tag_name"]];
             }
+            [alert addButtonWithTitle:@"Открыть GitHub Релизы"];
+            [alert addButtonWithTitle:@"Закрыть"];
+            if ([alert runModal] == NSAlertFirstButtonReturn)
+                [[NSWorkspace sharedWorkspace] openURL:KRProjectURL(@"https://github.com/sl1mus/keyrox-mac/releases")];
         });
     }];
     [task resume];

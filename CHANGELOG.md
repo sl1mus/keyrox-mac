@@ -3,6 +3,8 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Compare actual installed version against validated stable release tags and report network or parsing errors honestly; only open the fixed project release page.
+- Add redacted baseline secret-pattern checking of reachable Git history to CI.
 - Restrict privileged WebKit messages and navigation to bundled main document; remove web-triggered snapshots, restrict external URLs, and pass native events as structured data.
 - Pin checkout action and remove unrelated automatic installation into Antigravity directories.
 - Separate local snapshots P1–P4 from hardware effects; reject unverified hardware profile switching, make lighting application and Flash save explicit, and validate imported snapshots.

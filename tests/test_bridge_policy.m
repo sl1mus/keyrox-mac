@@ -20,7 +20,14 @@ int main(void) {
         assert(!KRValidSnapshotName(@"folder/file.png"));
         assert(!KRValidSnapshotName(@"file.png\n"));
         assert(!KRValidSnapshotName(@123));
-        puts("PASS: trusted main document, URL allowlist and snapshot filename");
+        NSComparisonResult c;
+        assert(KRCompareVersions(@"v1.10.0",@"1.9.9",&c) && c==NSOrderedDescending);
+        assert(KRCompareVersions(@"v1.0.7",@"1.0.7",&c) && c==NSOrderedSame);
+        assert(KRCompareVersions(@"v1.0.6",@"1.0.7",&c) && c==NSOrderedAscending);
+        assert(!KRCompareVersions(@"v1.0.8-rc1",@"1.0.7",&c));
+        assert(!KRCompareVersions(@123,@"1.0.7",&c));
+        assert(!KRCompareVersions(@"",@"1.0.7",&c));
+        puts("PASS: trusted main document, URL allowlist, snapshot filename and stable version comparison");
     }
     return 0;
 }
