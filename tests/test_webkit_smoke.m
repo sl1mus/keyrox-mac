@@ -82,6 +82,16 @@ int main(int argc, char **argv) {
         if (!waitFor(^BOOL{ return done; }, 5) || !correct) {
             fprintf(stderr, "FAIL: structured native callback\n"); return 1;
         }
+        done = NO; correct = NO;
+        [view callAsyncJavaScript:@"const canvas = document.getElementById('keyboard-canvas'); const keys = [...canvas.querySelectorAll('.keycap')]; const r = canvas.getBoundingClientRect(); return keys.length === 87 && new Set(keys.map(k => k.id)).size === 87 && keys.every(k => { const b = k.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.left >= r.left - 1 && b.right <= r.right + 1 && b.top >= r.top - 1 && b.bottom <= r.bottom + 1; }) && !getComputedStyle(canvas).backgroundImage.includes('url(') && !getComputedStyle(document.body).fontFamily.includes('OpenSans');"
+                        arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+                completionHandler:^(id result, NSError *error) {
+                    correct = !error && [result respondsToSelector:@selector(boolValue)] && [result boolValue]; done = YES;
+                }];
+        if (!waitFor(^BOOL{ return done; }, 5) || !correct) {
+            fprintf(stderr, "FAIL: rendered keyboard layout or removed asset dependency\n"); return 1;
+        }
+        puts("PASS: 87 unique visible keycaps within canvas; no legacy font or background dependency");
         NSUInteger before = probe.rejected;
         // A different local resource must not become a privileged main document.
         NSURL *other = [probe.expected.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"keys.js"];

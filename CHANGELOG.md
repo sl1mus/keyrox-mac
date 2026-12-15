@@ -3,6 +3,8 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Replace unverified bundled font and keyboard background with system font and CSS; use an explicit bundle resource allowlist.
+- Build and verify a candidate universal DMG in CI without publishing it, including ad-hoc signature integrity, both architectures, resource inventory and content hashes.
 - Exercise the packaged UI in real WebKit with a mock native bridge, including startup, structured callbacks and navigation rejection.
 - Compare actual installed version against validated stable release tags and report network or parsing errors honestly; only open the fixed project release page.
 - Add redacted baseline secret-pattern checking of reachable Git history to CI.
