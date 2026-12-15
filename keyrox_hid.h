@@ -30,7 +30,11 @@ int keyrox_set_mode_colors(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t fg_
 int keyrox_set_key_color(keyrox_device_t *dev, uint8_t key_index, uint8_t r, uint8_t g, uint8_t b);
 int keyrox_stream_matrix(keyrox_device_t *dev, const keyrox_color_t *colors, size_t count);
 uint32_t keyrox_get_pid(keyrox_device_t *dev);
+/* Legacy API: unsupported, returns failure without writing USB. */
 int keyrox_set_profile(keyrox_device_t *dev, uint8_t profile);
+/* Apply verified lighting operations only; no explicit Flash save or key remap. */
+int keyrox_apply_lighting(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t brightness,
+                         uint8_t speed, keyrox_direction_t dir, keyrox_rgb_t fg, keyrox_rgb_t bg);
 int keyrox_set_key_remap(keyrox_device_t *dev, uint8_t key_index, uint16_t target_code);
 int keyrox_reset_remap(keyrox_device_t *dev);
 int keyrox_reset_macro(keyrox_device_t *dev);

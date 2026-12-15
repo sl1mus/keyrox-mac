@@ -18,7 +18,6 @@ static void print_usage(const char *prog) {
     printf("  %s color <#RRGGBB|R,G,B>     Set static single color (const mode 0)\n", prog);
     printf("  %s mode-color <mode> <#RGB>  Set foreground color for specific mode\n", prog);
     printf("  %s reset-modes               Reset hardware effect parameters\n", prog);
-    printf("  %s profile <1..5>            Switch active profile\n", prog);
     printf("  %s on                        Turn backlight on (restore PWM, mode preserved)\n", prog);
     printf("  %s off                       Turn backlight off (0%% PWM, mode preserved)\n", prog);
     printf("  %s save                      Commit current configuration to Flash/EEPROM\n", prog);
@@ -80,6 +79,11 @@ int main(int argc, char *argv[]) {
         return result == 0 ? 0 : 1;
     }
 
+    if (strcmp(cmd, "profile") == 0) {
+        fprintf(stderr, "[-] Hardware profile switching is not verified. Use mode for lighting; P1-P4 are local GUI snapshots.\n");
+        return 1;
+    }
+
     keyrox_device_t *dev = keyrox_open();
     if (!dev) {
         fprintf(stderr, "[-] Red Square Keyrox TKL keyboard (1a2c:2511) not found!\n");
@@ -96,8 +100,8 @@ int main(int argc, char *argv[]) {
 
         if (keyrox_get_status(dev, &mode, &bright, &speed, &profile, fw, sizeof(fw)) == 0) {
             printf("[+] Keyboard connected:\n");
-            printf("    Firmware:   %s\n", fw[0] ? fw : "Unknown (GK8911M)");
-            if (profile != KEYROX_NO_PRESET) printf("    Preset:     P%d\n", profile + 1);
+            printf("    Firmware:   %s\n", fw[0] ? fw : "Unknown");
+            printf("    Hardware profile: unknown / unsupported\n");
             printf("    Mode:       %s (%d)\n", keyrox_mode_to_string(mode), (int)mode);
             printf("    Brightness: %d / 4\n", bright);
             printf("    Speed:      %d / 4\n", speed);
@@ -217,25 +221,6 @@ int main(int argc, char *argv[]) {
         } else {
             fprintf(stderr, "[-] Failed to restore default modes\n");
             rc = 1;
-        }
-    } else if (strcmp(cmd, "profile") == 0) {
-        if (argc < 3) {
-            fprintf(stderr, "[-] Missing profile number (1..5)\n");
-            rc = 1;
-        } else {
-            int prof;
-            if (keyrox_parse_uint(argv[2], 1, 5, &prof) != 0) {
-                fprintf(stderr, "[-] Invalid profile number (must be 1..5)\n");
-                rc = 1;
-            } else {
-                printf("[*] Switching to profile %d...\n", prof);
-                if (keyrox_set_profile(dev, (uint8_t)(prof - 1)) == 0) {
-                    printf("[+] Profile switched successfully\n");
-                } else {
-                    fprintf(stderr, "[-] Failed to switch profile\n");
-                    rc = 1;
-                }
-            }
         }
     } else if (strcmp(cmd, "on") == 0) {
         printf("[*] Turning backlight on (PWM restore)...\n");

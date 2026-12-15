@@ -246,7 +246,6 @@ static int keyrox_set_mode_unlocked(keyrox_device_t *dev, keyrox_mode_t mode, ke
 static int keyrox_set_brightness_unlocked(keyrox_device_t *dev, uint8_t level);
 static int keyrox_set_speed_unlocked(keyrox_device_t *dev, uint8_t speed);
 static int keyrox_set_direction_unlocked(keyrox_device_t *dev, keyrox_direction_t dir);
-static int keyrox_set_profile_unlocked(keyrox_device_t *dev, uint8_t profile);
 static int keyrox_stream_matrix_unlocked(keyrox_device_t *dev, const keyrox_color_t *colors, size_t count);
 static int keyrox_set_mode_colors_unlocked(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t fg_r, uint8_t fg_g, uint8_t fg_b, uint8_t bg_r, uint8_t bg_g, uint8_t bg_b);
 static int keyrox_set_color_unlocked(keyrox_device_t *dev, uint8_t r, uint8_t g, uint8_t b);
@@ -334,11 +333,6 @@ static int keyrox_set_direction_unlocked(keyrox_device_t *dev, keyrox_direction_
     params[MODE_SPEED] = (params[MODE_SPEED] & 0x0f) | direction;
     params[MODE_FLAGS] = 0xff;
     return write_mode_params(dev, effect, params);
-}
-
-static int keyrox_set_profile_unlocked(keyrox_device_t *dev, uint8_t profile) {
-    if (profile > 4) return -1;
-    return select_effect(dev, profile);
 }
 
 int keyrox_set_key_remap(keyrox_device_t *dev, uint8_t key_index, uint16_t target_code) {
@@ -592,7 +586,7 @@ static int keyrox_get_status_unlocked(keyrox_device_t *dev, keyrox_mode_t *out_m
         read_mode_params(dev, effect, params) != 0) return -1;
 
     if (out_mode) *out_mode = mode;
-    if (out_profile) *out_profile = effect < 4 ? effect : KEYROX_NO_PRESET;
+    if (out_profile) *out_profile = KEYROX_NO_PRESET;
     if (out_bright) {
         const uint8_t raw = params[MODE_BRIGHTNESS];
         if (mode == KEYROX_MODE_CUSTOM) *out_bright = 4;
@@ -623,10 +617,10 @@ static int keyrox_get_status_unlocked(keyrox_device_t *dev, keyrox_mode_t *out_m
             if (found_str[0]) {
                 snprintf(fw_version, fw_ver_len, "%s", found_str);
             } else {
-                snprintf(fw_version, fw_ver_len, "GK8911M");
+                fw_version[0] = 0;
             }
         } else {
-            snprintf(fw_version, fw_ver_len, "GK8911M");
+            fw_version[0] = 0;
         }
     }
 
@@ -666,9 +660,33 @@ int keyrox_set_direction(keyrox_device_t *dev, keyrox_direction_t dir) {
 }
 
 int keyrox_set_profile(keyrox_device_t *dev, uint8_t profile) {
+    /* No verified hardware profile opcode. Never alias it to an effect write. */
+    (void)dev;
+    (void)profile;
+    return -1;
+}
+
+int keyrox_apply_lighting(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t brightness,
+                         uint8_t speed, keyrox_direction_t dir, keyrox_rgb_t fg, keyrox_rgb_t bg) {
+    if (!dev || brightness > 4 || speed > 4 || (unsigned)dir > 3 ||
+        mode == KEYROX_MODE_CUSTOM || keyrox_mode_to_wire(mode) < 0 ||
+        ((mode == KEYROX_MODE_RAIN || mode == KEYROX_MODE_ROTATE) && dir < KEYROX_DIR_TOP)) return -1;
     int fd = lock_transport();
     if (fd < 0) return -1;
-    int result = keyrox_set_profile_unlocked(dev, profile);
+    int result = keyrox_set_mode_unlocked(dev, mode, dir);
+    /* Use the same supported colour modes as the existing GUI. */
+    if (result == 0) switch (mode) {
+        case KEYROX_MODE_CONST: case KEYROX_MODE_POINT: case KEYROX_MODE_STARS:
+        case KEYROX_MODE_BREATHE: case KEYROX_MODE_PLUMFLOWER: case KEYROX_MODE_HEARTRATE:
+        case KEYROX_MODE_SHOOT: case KEYROX_MODE_CIRCLE_DIFFUSION:
+            result = keyrox_set_mode_colors_unlocked(dev, mode, fg.r, fg.g, fg.b, bg.r, bg.g, bg.b);
+            break;
+        default: break;
+    }
+    if (result == 0 && mode != KEYROX_MODE_CONST) result = keyrox_set_speed_unlocked(dev, speed);
+    if (result == 0 && (mode == KEYROX_MODE_WAVE || mode == KEYROX_MODE_RAIN || mode == KEYROX_MODE_ROTATE))
+        result = keyrox_set_direction_unlocked(dev, dir);
+    if (result == 0) result = keyrox_set_brightness_unlocked(dev, brightness);
     unlock_transport(fd);
     return result;
 }

@@ -1,4 +1,4 @@
-// Red Square Keyrox TKL - Full Windows Parity macOS App Controller with Profile Persistence
+// Keyrox TKL macOS controller — local snapshots and live device controls
 
 (function() {
   'use strict';
@@ -11,11 +11,43 @@
     3: { mode: 9, dir: 0, brightness: 4, speed: 1, fgColor: { r: 255, g: 0, b: 255 }, bgColor: { r: 0, g: 255, b: 255 }, matrixColor: { r: 0, g: 255, b: 0 }, remaps: {}, matrixColors: {} }
   };
 
-  let profiles = defaultProfiles;
+  // Legacy files retain their P1-P4 data; these are local snapshots, not device banks.
+  const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const intRange = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+  const validRGB = v => isRecord(v) && ['r', 'g', 'b'].every(k => intRange(v[k], 0, 255));
+  const copyRGB = v => ({r: v.r, g: v.g, b: v.b});
+  function normalizeProfiles(raw) {
+    if (!isRecord(raw) || Object.keys(raw).some(k => !/^[0-3]$/.test(k))) return null;
+    const result = {};
+    for (let i = 0; i < 4; i++) {
+      const p = Object.hasOwn(raw, i) ? raw[i] : defaultProfiles[i];
+      if (!isRecord(p) || !intRange(p.mode, 0, 19) || !intRange(p.dir, 0, 3) ||
+          !intRange(p.brightness, 0, 4) || !intRange(p.speed, 0, 4) ||
+          !validRGB(p.fgColor) || !validRGB(p.bgColor) || !validRGB(p.matrixColor) ||
+          !isRecord(p.remaps) || !isRecord(p.matrixColors)) return null;
+      const remaps = {}, matrixColors = {};
+      for (const [k,v] of Object.entries(p.remaps)) {
+        if (!/^(0|[1-9][0-9]*)$/.test(k) || !intRange(Number(k), 0, 86) ||
+            !isRecord(v) || typeof v.type !== 'string' || typeof v.label !== 'string' ||
+            v.label.length > 256 || !intRange(v.code, 0, 65535)) return null;
+        remaps[k] = {type: v.type, label: v.label, code: v.code};
+      }
+      for (const [k,v] of Object.entries(p.matrixColors)) {
+        if (!/^(0|[1-9][0-9]*)$/.test(k) || !intRange(Number(k), 0, 86) || !validRGB(v)) return null;
+        matrixColors[k] = copyRGB(v);
+      }
+      result[i] = {mode:p.mode, dir:p.dir, brightness:p.brightness, speed:p.speed,
+        fgColor:copyRGB(p.fgColor), bgColor:copyRGB(p.bgColor), matrixColor:copyRGB(p.matrixColor),
+        remaps, matrixColors};
+    }
+    return result;
+  }
+
+  let profiles = normalizeProfiles({});
   try {
     const saved = localStorage.getItem('keyrox_profiles');
     if (saved) {
-      profiles = Object.assign({}, defaultProfiles, JSON.parse(saved));
+      profiles = normalizeProfiles(JSON.parse(saved)) || profiles;
     }
   } catch (e) {
     console.error('[Keyrox] Error reading profiles from localStorage', e);
@@ -280,96 +312,62 @@
   });
 
   // 4. Profile Management & Persistence
+  function updateProfileSummary() {
+    const p = profiles[state.currentProfile];
+    const summary = document.getElementById('local-profile-summary');
+    if (summary) summary.textContent = 'P' + (state.currentProfile + 1) +
+      ': режим ' + p.mode + ', яркость ' + p.brightness + '/4';
+  }
   function saveCurrentProfile() {
     const p = state.currentProfile;
-    profiles[p] = {
-      mode: state.currentMode,
-      dir: state.currentDir,
-      brightness: state.currentBrightness,
-      speed: state.currentSpeed,
-      fgColor: { ...state.fgColor },
-      bgColor: { ...state.bgColor },
-      matrixColor: { ...state.matrixColor },
-      remaps: Object.fromEntries(state.remaps),
-      matrixColors: Object.fromEntries(state.keyCustomColors)
-    };
-
-    // 1. Save to browser localStorage
-    try {
-      localStorage.setItem('keyrox_profiles', JSON.stringify(profiles));
-    } catch (e) {
-      console.error('Failed to save to localStorage', e);
-    }
-
-    // 2. Save to file on macOS filesystem
-    sendToNative({
-      action: 'saveProfileToFile',
-      data: profiles
-    });
-
-    // 3. Commit to physical keyboard hardware Flash
-    sendToNative({ action: 'saveSettings' });
-
+    const next = normalizeProfiles({...profiles, [p]: {
+      mode: state.currentMode, dir: state.currentDir,
+      brightness: state.currentBrightness, speed: state.currentSpeed,
+      fgColor: state.fgColor, bgColor: state.bgColor, matrixColor: state.matrixColor,
+      remaps: Object.fromEntries(state.remaps), matrixColors: Object.fromEntries(state.keyCustomColors)
+    }});
+    if (!next) { showToast('Не удалось сохранить: некорректные данные'); return; }
+    profiles = next;
+    updateProfileSummary();
+    sendToNative({ action: 'saveProfileToFile', data: profiles });
   }
-
+  window.onProfileSaved = function(result) {
+    if (result?.saved === true) {
+      try { localStorage.setItem('keyrox_profiles', JSON.stringify(profiles)); } catch (e) { console.error(e); }
+      showToast('Локальные профили сохранены на диск');
+    } else showToast('Ошибка записи профилей на диск');
+  };
   function loadProfile(p) {
+    if (!intRange(p, 0, 3)) return;
     state.currentProfile = p;
-
-    // Update active profile button in UI
-    document.querySelectorAll('.profile-btn').forEach(btn => {
-      btn.classList.toggle('active', parseInt(btn.dataset.profile, 10) === p);
-    });
-
-    // 1. Send single profile switch command to hardware
-    sendToNative({ action: 'setProfile', profile: p });
-
-    // 2. Query hardware status after MCU completes EEPROM profile switch (150ms)
-    setTimeout(() => {
-      sendToNative({ action: 'getStatus' });
-    }, 150);
-
-    // 3. Restore any profile saved custom colors/remaps from local profiles store
-    const prof = profiles[p];
-    if (prof) {
-      if (prof.fgColor) state.fgColor = { ...prof.fgColor };
-      if (prof.bgColor) state.bgColor = { ...prof.bgColor };
-      if (prof.matrixColor) state.matrixColor = { ...prof.matrixColor };
-      state.remaps.clear();
-      if (prof.remaps) {
-        Object.entries(prof.remaps).forEach(([k, v]) => state.remaps.set(parseInt(k, 10), v));
-      }
-      state.keyCustomColors.clear();
-      document.querySelectorAll('.keycap').forEach(el => el.style.backgroundColor = '');
-      if (prof.matrixColors) {
-        Object.entries(prof.matrixColors).forEach(([k, v]) => {
-          const idx = parseInt(k, 10);
-          state.keyCustomColors.set(idx, v);
-          const el = document.getElementById(`key-${idx}`);
-          if (el) el.style.backgroundColor = `rgb(${v.r}, ${v.g}, ${v.b})`;
-        });
-      }
-      updatePaletteUI();
-      updateMatrixPaletteUI();
-      updateRemapList();
-    }
-
-    showToast(`Переключено на профиль P${p + 1}`);
+    document.querySelectorAll('.profile-btn').forEach(btn =>
+      btn.classList.toggle('active', Number(btn.dataset.profile) === p));
+    updateProfileSummary();
+    showToast('Выбран локальный профиль P' + (p + 1) + '; клавиатура не изменена');
   }
-
-  // Profile button clicks
-  document.querySelectorAll('.profile-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.profile-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      const p = parseInt(btn.dataset.profile, 10);
-      loadProfile(p);
+  function applyProfileLighting() {
+    const p = profiles[state.currentProfile];
+    if (![0,1,3,5,7,8,9,11,12,13,14,16].includes(p.mode) ||
+        ([7,14].includes(p.mode) && p.dir < 2)) {
+      showToast('Режим или направление не поддерживается для применения профиля');
+      return;
+    }
+    const selected = state.currentProfile;
+    requestHardwareChange({action:'applyLightingProfile', mode:p.mode, dir:p.dir, brightness:p.brightness,
+      speed:p.speed, ...p.fgColor, bg_r:p.bgColor.r, bg_g:p.bgColor.g, bg_b:p.bgColor.b}, () => {
+      if (state.currentProfile === selected) {
+        state.fgColor = copyRGB(p.fgColor); state.bgColor = copyRGB(p.bgColor);
+        state.currentDir = p.dir;
+        updatePaletteUI();
+      }
+      showToast('Поддерживаемые параметры подсветки применены; Flash не сохранена');
     });
+  }
+  document.querySelectorAll('.profile-btn').forEach(btn => {
+    btn.addEventListener('click', () => loadProfile(Number(btn.dataset.profile)));
   });
-
-  // Dedicated Save & Load Profile Buttons
-  document.getElementById('btn-save-current-profile')?.addEventListener('click', () => {
-    saveCurrentProfile();
-  });
+  document.getElementById('btn-save-current-profile')?.addEventListener('click', saveCurrentProfile);
+  document.getElementById('btn-apply-local-profile')?.addEventListener('click', applyProfileLighting);
 
   document.getElementById('btn-load-current-profile')?.addEventListener('click', () => {
     loadHardwareAndProfileSettings();
@@ -532,7 +530,8 @@
   });
 
   document.getElementById('btn-save-flash')?.addEventListener('click', () => {
-    saveCurrentProfile();
+    if (confirm('Отправить команду сохранения текущих настроек клавиатуры во Flash?'))
+      requestHardwareChange({action:'saveSettings'}, () => showToast('Команда сохранения отправлена; сохранение не проверено'));
   });
 
   // 7. Key Remap Logic
@@ -573,13 +572,10 @@
       label = 'Отключена (Disabled)';
     }
 
-    const profile = state.currentProfile;
     const remap = { type: state.activeRemapType, label, code: targetCode };
     requestHardwareChange({ action: 'setKeyRemap', keyIndex: k.idx, targetCode }, () => {
-      if (state.currentProfile === profile) {
-        state.remaps.set(k.idx, remap);
-        updateRemapList();
-      }
+      state.remaps.set(k.idx, remap);
+      updateRemapList();
       showToast('Команда переназначения отправлена');
     });
   });
@@ -587,24 +583,18 @@
   document.getElementById('btn-reset-key')?.addEventListener('click', () => {
     if (!state.activeRemapKey) return;
     const k = state.activeRemapKey;
-    const profile = state.currentProfile;
     requestHardwareChange({ action: 'setKeyRemap', keyIndex: k.idx, targetCode: k.val }, () => {
-      if (state.currentProfile === profile) {
-        state.remaps.delete(k.idx);
-        updateRemapList();
-      }
+      state.remaps.delete(k.idx);
+      updateRemapList();
       showToast('Команда сброса клавиши отправлена');
     });
   });
 
   document.getElementById('btn-reset-all-remaps')?.addEventListener('click', () => {
-    if (confirm('Сбросить все переназначения клавиш в текущем профиле?')) {
-      const profile = state.currentProfile;
+    if (confirm('Сбросить текущие переназначения клавиатуры?')) {
       requestHardwareChange({ action: 'resetRemap' }, () => {
-        if (state.currentProfile === profile) {
-          state.remaps.clear();
-          updateRemapList();
-        }
+        state.remaps.clear();
+        updateRemapList();
         showToast('Команда сброса переназначений отправлена');
       });
     }
@@ -617,7 +607,8 @@
   });
 
   document.getElementById('btn-save-remap-flash')?.addEventListener('click', () => {
-    saveCurrentProfile();
+    if (confirm('Отправить команду сохранения текущих настроек клавиатуры во Flash?'))
+      requestHardwareChange({action:'saveSettings'}, () => showToast('Команда сохранения отправлена; сохранение не проверено'));
   });
 
   function updateRemapList() {
@@ -715,7 +706,8 @@
   });
 
   document.getElementById('btn-matrix-save')?.addEventListener('click', () => {
-    saveCurrentProfile();
+    if (confirm('Отправить команду сохранения текущих настроек клавиатуры во Flash?'))
+      requestHardwareChange({action:'saveSettings'}, () => showToast('Команда сохранения отправлена; сохранение не проверено'));
   });
 
   // 9. Settings Tab Controls
@@ -814,14 +806,11 @@
   });
 
   // 11. Native Callbacks & Hardware Sync
-  let initialHardwareSynced = false;
   let userRequestedReload = false;
 
   function loadHardwareAndProfileSettings() {
     userRequestedReload = true;
-    initialHardwareSynced = false;
     showToast('Считывание настроек с клавиатуры...');
-    sendToNative({ action: 'loadProfilesFromFile' });
     sendToNative({ action: 'getStatus' });
   }
 
@@ -836,19 +825,12 @@
     state.connected = true;
     if (statusDot) statusDot.className = 'status-dot connected';
     if (statusText) {
-      statusText.textContent = `Подключено — Red Square Keyrox TKL (FW: ${status.fw || 'GK8911M'})`;
+      statusText.textContent = `Подключено — Red Square Keyrox TKL (FW: ${status.fw || 'неизвестно'})`;
     }
     if (infoFw && status.fw) {
       const cleanFw = status.fw.replace(/PID2511-104K_/, '');
       infoFw.textContent = cleanFw;
       infoFw.title = status.fw;
-    }
-
-    const prevProfile = state.currentProfile;
-    const hasPreset = Number.isInteger(status.profile);
-    if (!hasPreset) document.querySelectorAll('.profile-btn').forEach(btn => btn.classList.remove('active'));
-    else if (status.profile === prevProfile) {
-      document.querySelectorAll('.profile-btn').forEach(btn => btn.classList.toggle('active', Number(btn.dataset.profile) === status.profile));
     }
 
     document.querySelectorAll('.dir-btn').forEach(btn => {
@@ -858,68 +840,9 @@
     if (sliderSpeed) sliderSpeed.disabled = [0, 4].includes(status.mode);
     if (sliderBrightness) sliderBrightness.disabled = status.mode === 4;
 
-    // 1. Initial full hardware sync or hardware profile switch or manual user reload
-    if (!initialHardwareSynced || (hasPreset && status.profile !== prevProfile)) {
-      initialHardwareSynced = true;
-      if (hasPreset) {
-        state.currentProfile = status.profile;
-        document.querySelectorAll('.profile-btn').forEach(btn => {
-          btn.classList.toggle('active', parseInt(btn.dataset.profile, 10) === status.profile);
-        });
-      }
-
-      // Sync active hardware lighting settings
-      if (status.mode !== undefined && modeSelect) {
-        modeSelect.value = status.mode.toString();
-        state.currentMode = status.mode;
-      }
-      if (status.brightness !== undefined && sliderBrightness) {
-        state.currentBrightness = status.brightness;
-        sliderBrightness.value = status.brightness;
-        if (valBrightness) valBrightness.textContent = `${status.brightness} / 4`;
-      }
-      if (status.speed !== undefined && sliderSpeed) {
-        state.currentSpeed = status.speed;
-        sliderSpeed.value = status.speed;
-        if (valSpeed) valSpeed.textContent = `${status.speed} / 4`;
-      }
-
-      // Restore profile custom colors/remaps without overriding live hardware mode/brightness/speed
-      const prof = profiles[state.currentProfile] || defaultProfiles[state.currentProfile];
-      if (prof) {
-        if (prof.fgColor) state.fgColor = { ...prof.fgColor };
-        if (prof.bgColor) state.bgColor = { ...prof.bgColor };
-        if (prof.matrixColor) state.matrixColor = { ...prof.matrixColor };
-        if (prof.dir !== undefined) {
-          state.currentDir = prof.dir;
-          document.querySelectorAll('.dir-btn').forEach(btn => {
-            btn.classList.toggle('active', parseInt(btn.dataset.dir, 10) === state.currentDir);
-          });
-        }
-        if (prof.remaps) {
-          state.remaps.clear();
-          Object.entries(prof.remaps).forEach(([k, v]) => state.remaps.set(parseInt(k, 10), v));
-          updateRemapList();
-        }
-        if (prof.matrixColors) {
-          state.keyCustomColors.clear();
-          document.querySelectorAll('.keycap').forEach(el => el.style.backgroundColor = '');
-          Object.entries(prof.matrixColors).forEach(([k, v]) => {
-            const idx = parseInt(k, 10);
-            state.keyCustomColors.set(idx, v);
-            const el = document.getElementById(`key-${idx}`);
-            if (el) el.style.backgroundColor = `rgb(${v.r}, ${v.g}, ${v.b})`;
-          });
-        }
-        updatePaletteUI();
-        updateMatrixPaletteUI();
-      }
-
-      if (userRequestedReload) {
-        showToast(`Загружен профиль P${state.currentProfile + 1} и текущие настройки!`);
-        userRequestedReload = false;
-      }
-      return;
+    if (userRequestedReload) {
+      showToast('Считаны режим, яркость и скорость; профили на диске не являются состоянием клавиатуры');
+      userRequestedReload = false;
     }
 
     // 2. Periodic poll: update hardware values only if not currently focused by user
@@ -940,36 +863,11 @@
   };
 
   window.onProfilesLoaded = function(loaded) {
-    if (loaded && typeof loaded === 'object') {
-      profiles = Object.assign({}, defaultProfiles, loaded);
-      console.log('[Keyrox] Profiles restored from disk', profiles);
-      if (initialHardwareSynced) {
-        // Apply saved colors/remaps for the active hardware profile
-        const prof = profiles[state.currentProfile];
-        if (prof) {
-          if (prof.remaps) {
-            state.remaps.clear();
-            Object.entries(prof.remaps).forEach(([k, v]) => state.remaps.set(parseInt(k, 10), v));
-            updateRemapList();
-          }
-          if (prof.matrixColors) {
-            state.keyCustomColors.clear();
-            document.querySelectorAll('.keycap').forEach(el => el.style.backgroundColor = '');
-            Object.entries(prof.matrixColors).forEach(([k, v]) => {
-              const idx = parseInt(k, 10);
-              state.keyCustomColors.set(idx, v);
-              const el = document.getElementById(`key-${idx}`);
-              if (el) el.style.backgroundColor = `rgb(${v.r}, ${v.g}, ${v.b})`;
-            });
-          }
-          if (prof.fgColor) state.fgColor = { ...prof.fgColor };
-          if (prof.bgColor) state.bgColor = { ...prof.bgColor };
-          if (prof.matrixColor) state.matrixColor = { ...prof.matrixColor };
-          updatePaletteUI();
-          updateMatrixPaletteUI();
-        }
-      }
-    }
+    const normalized = normalizeProfiles(loaded);
+    if (!normalized) { showToast('Файл профилей отклонён: неверная структура'); return; }
+    profiles = normalized;
+    updateProfileSummary();
+    showToast('Локальные профили загружены; клавиатура не изменена');
   };
 
   window.onToastMessage = function(data) {
@@ -1028,6 +926,7 @@
   updateMatrixPaletteUI();
   updateSelectedCount();
 
+  updateProfileSummary();
   // Try to load profiles from disk and hardware status
   sendToNative({ action: 'loadProfilesFromFile' });
   sendToNative({ action: 'getStatus' });
