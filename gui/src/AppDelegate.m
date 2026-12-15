@@ -343,7 +343,7 @@
                 @"brightness": @(bright),
                 @"speed": @(speed),
                 @"profile": profile == KEYROX_NO_PRESET ? [NSNull null] : @(profile),
-                @"fw": [NSString stringWithUTF8String:fw]
+                @"fw": [NSString stringWithUTF8String:fw] ?: @""
             };
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self sendJSEvent:@"onDeviceStatus" data:status];
@@ -452,15 +452,13 @@
         NSString *appSupport = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
         NSString *filePath = [[appSupport stringByAppendingPathComponent:@"Keyrox"] stringByAppendingPathComponent:@"profiles.json"];
         if ([[NSFileManager defaultManager] fileExistsAtPath:filePath]) {
-            NSData *jsonData = [NSData dataWithContentsOfFile:filePath];
-            if (jsonData) {
-                NSDictionary *profilesData = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
-                if (profilesData) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [self sendJSEvent:@"onProfilesLoaded" data:profilesData];
-                    });
-                }
-            }
+            NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:filePath error:nil];
+            NSData *jsonData = attributes && [attributes fileSize] <= 1024 * 1024 ? [NSData dataWithContentsOfFile:filePath] : nil;
+            id profilesData = jsonData && jsonData.length <= 1024 * 1024 ?
+                [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil] : nil;
+            if ([profilesData isKindOfClass:[NSDictionary class]]) {
+                [self sendJSEvent:@"onProfilesLoaded" data:profilesData];
+            } else [self sendJSEvent:@"onToastMessage" data:@{@"message": @"Локальный файл профилей не прочитан; исходный файл сохранён"}];
         }
         return;
     }
@@ -500,7 +498,7 @@
                         NSNumber *fileSize = nil;
                         [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
                         NSData *jsonData = fileSize && fileSize.unsignedLongLongValue <= 1024 * 1024 ? [NSData dataWithContentsOfURL:url] : nil;
-                        if (jsonData) {
+                        if (jsonData && jsonData.length <= 1024 * 1024) {
                             NSDictionary *profilesData = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
                             if ([profilesData isKindOfClass:[NSDictionary class]]) {
                                 [self sendJSEvent:@"onProfilesLoaded" data:profilesData];

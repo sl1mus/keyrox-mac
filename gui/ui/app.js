@@ -20,7 +20,7 @@
     if (!isRecord(raw) || Object.keys(raw).some(k => !/^[0-3]$/.test(k))) return null;
     const result = {};
     for (let i = 0; i < 4; i++) {
-      const p = Object.hasOwn(raw, i) ? raw[i] : defaultProfiles[i];
+      const p = Object.prototype.hasOwnProperty.call(raw, i) ? raw[i] : defaultProfiles[i];
       if (!isRecord(p) || !intRange(p.mode, 0, 19) || !intRange(p.dir, 0, 3) ||
           !intRange(p.brightness, 0, 4) || !intRange(p.speed, 0, 4) ||
           !validRGB(p.fgColor) || !validRGB(p.bgColor) || !validRGB(p.matrixColor) ||
@@ -356,11 +356,17 @@
     requestHardwareChange({action:'applyLightingProfile', mode:p.mode, dir:p.dir, brightness:p.brightness,
       speed:p.speed, ...p.fgColor, bg_r:p.bgColor.r, bg_g:p.bgColor.g, bg_b:p.bgColor.b}, () => {
       if (state.currentProfile === selected) {
-        state.fgColor = copyRGB(p.fgColor); state.bgColor = copyRGB(p.bgColor);
-        state.currentDir = p.dir;
-        updatePaletteUI();
+        if ([0,3,5,9,11,12,13,16].includes(p.mode)) {
+          state.fgColor = copyRGB(p.fgColor); state.bgColor = copyRGB(p.bgColor);
+          updatePaletteUI();
+        }
+        if ([1,7,14].includes(p.mode)) {
+          state.currentDir = p.dir;
+          document.querySelectorAll('.dir-btn').forEach(btn =>
+            btn.classList.toggle('active', Number(btn.dataset.dir) === p.dir));
+        }
       }
-      showToast('Поддерживаемые параметры подсветки применены; Flash не сохранена');
+      showToast('Подсветка применена; команда сохранения Flash не отправлялась');
     });
   }
   document.querySelectorAll('.profile-btn').forEach(btn => {
@@ -827,10 +833,10 @@
     if (statusText) {
       statusText.textContent = `Подключено — Red Square Keyrox TKL (FW: ${status.fw || 'неизвестно'})`;
     }
-    if (infoFw && status.fw) {
-      const cleanFw = status.fw.replace(/PID2511-104K_/, '');
-      infoFw.textContent = cleanFw;
-      infoFw.title = status.fw;
+    if (infoFw) {
+      const fw = typeof status.fw === 'string' && status.fw ? status.fw : 'неизвестно';
+      infoFw.textContent = fw.replace(/PID2511-104K_/, '');
+      infoFw.title = fw;
     }
 
     document.querySelectorAll('.dir-btn').forEach(btn => {
