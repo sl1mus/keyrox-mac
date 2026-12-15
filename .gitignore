@@ -34,3 +34,5 @@ profiles.json
 /tests/test_bridge_policy
 
 /tests/test_webkit_smoke
+
+/tests/test_boot_session

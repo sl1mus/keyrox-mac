@@ -21,7 +21,7 @@ universal:
 	$(MAKE) clean
 	$(MAKE) ARCH_FLAGS="-arch arm64 -arch x86_64"
 
-$(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.github.sl1mus.keyrox-watchdog.plist ../keyrox_proto.h ../keyrox_hid.h ../keyrox_keys.h ../keyrox_reset.h ../keyrox_transport_internal.h ../keyrox_recovery.h ../keyrox_target_policy.h ../keyrox_service.h src/AppDelegate.h src/KeyroxValidation.h src/KeyroxBridgePolicy.h Info.plist ui/index.html ui/style.css ui/app.js ui/keys.js assets/Keyrox.icns assets/logo.svg ../LICENSE ../docs/ASSET_PROVENANCE.md
+$(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.github.sl1mus.keyrox-watchdog.plist ../keyrox_proto.h ../keyrox_hid.h ../keyrox_keys.h ../keyrox_reset.h ../keyrox_transport_internal.h ../keyrox_recovery.h ../keyrox_target_policy.h ../keyrox_boot_session.h ../keyrox_service.h src/AppDelegate.h src/KeyroxValidation.h src/KeyroxBridgePolicy.h Info.plist ui/index.html ui/style.css ui/app.js ui/keys.js assets/Keyrox.icns assets/logo.svg ../LICENSE ../docs/ASSET_PROVENANCE.md
 	@echo "===> Creating App Bundle structure..."
 	@rm -rf "$(APP_BUNDLE)"
 	@mkdir -p $(MACOS_DIR) $(RESOURCES_DIR)/ui/assets

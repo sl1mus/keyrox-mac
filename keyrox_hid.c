@@ -10,7 +10,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/sysctl.h>
+#include "keyrox_boot_session.h"
 #include <CoreFoundation/CoreFoundation.h>
 
 static CFMutableDictionaryRef create_matching_dict(uint32_t vid, uint32_t pid, uint32_t usage_page, uint32_t usage) {
@@ -414,7 +414,7 @@ static int save_backlight_data(CFStringRef key, CFDataRef data) {
 }
 
 static CFDataRef copy_backlight_data(CFStringRef key) {
-    CFPreferencesAppSynchronize(backlight_domain);
+    if (!CFPreferencesAppSynchronize(backlight_domain)) return NULL;
     CFPropertyListRef value = CFPreferencesCopyAppValue(key, backlight_domain);
     if (value && CFGetTypeID(value) != CFDataGetTypeID()) {
         CFRelease(value);
@@ -427,26 +427,18 @@ static CFDataRef copy_backlight_data(CFStringRef key) {
 
 /* One bounded slot per record type. Scope to a boot session AND the USB
  * registry entry. Never use pre-v2 records, which lack device identity. */
-enum { KR_BOOT_ID_LENGTH = 36, KR_SCOPE_LENGTH = 4 + 8 + KR_BOOT_ID_LENGTH };
+enum { KR_SCOPE_LENGTH = 4 + 8 + KR_BOOT_ID_LENGTH };
 #ifdef KEYROX_TEST_TRANSPORT
 static bool backlight_boot_id(char out[KR_BOOT_ID_LENGTH + 1]);
 #else
 static bool backlight_boot_id(char out[KR_BOOT_ID_LENGTH + 1]) {
-    size_t n = KR_BOOT_ID_LENGTH + 1;
-    return sysctlbyname("kern.bootsessionuuid", out, &n, NULL, 0) == 0 &&
-           n == KR_BOOT_ID_LENGTH + 1 && out[KR_BOOT_ID_LENGTH] == 0;
+    return keyrox_read_boot_id(out);
 }
 #endif
 static bool make_backlight_scope(keyrox_device_t *dev, uint8_t scope[KR_SCOPE_LENGTH]) {
     char boot[KR_BOOT_ID_LENGTH + 1] = {0};
-    if (!dev || !dev->usb_registry_id || !backlight_boot_id(boot)) return false;
-    for (unsigned i = 0; i < KR_BOOT_ID_LENGTH; ++i) {
-        char c = boot[i];
-        if (i == 8 || i == 13 || i == 18 || i == 23) {
-            if (c != '-') return false;
-        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
-                     (c >= 'A' && c <= 'F'))) return false;
-    }
+    if (!dev || !dev->usb_registry_id || !backlight_boot_id(boot) ||
+        !keyrox_valid_boot_id(boot)) return false;
     memcpy(scope, "KRB2", 4);
     for (unsigned i = 0; i < 8; ++i)
         scope[4+i] = (uint8_t)(dev->usb_registry_id >> (8*i));
