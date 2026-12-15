@@ -7,10 +7,13 @@
 typedef struct {
     IOHIDManagerRef manager;
     IOHIDDeviceRef  device;
+    uint64_t usb_registry_id; /* connection-scoped identity, not a serial number */
 } keyrox_device_t;
 
 /* Lifecycle */
 keyrox_device_t *keyrox_open(void);
+/* Distinguish an absent endpoint from ambiguous or unverified topology. */
+keyrox_device_t *keyrox_open_with_status(int *open_status);
 void keyrox_close(keyrox_device_t *dev);
 
 /* Low-level HID transfer */

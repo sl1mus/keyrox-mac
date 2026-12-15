@@ -151,8 +151,8 @@ static void checkKeyboardHealth(void) {
 
     /* Even registry matching can block during removal. Keep it inside the worker. */
     int status = runWorker(@"--probe", 3);
-    if (status == 2) {
-        if (previousStatus != 2) logMessage("Keyboard absent from USB; waiting for reconnection");
+    if (status == KR_TARGET_ABSENT || status == KR_TARGET_AMBIGUOUS || status == KR_TARGET_UNKNOWN) {
+        if (previousStatus != status) logMessage("USB target absent, ambiguous or unknown (status %d); recovery suspended", status);
         previousStatus = status;
         gKeyboardConnected = NO;
         gBrightnessSynchronized = NO;
@@ -243,8 +243,11 @@ int main(int argc, const char *argv[]) {
             return result == 0 ? 0 : 1;
         }
         if (argc > 1 && strcmp(argv[1], "--probe") == 0) {
-            if (!keyrox_usb_is_present()) return 2;
-            keyrox_device_t *dev = keyrox_open();
+            int target = keyrox_usb_target_status(NULL);
+            if (target != KR_TARGET_OK) return target;
+            int open_status;
+            keyrox_device_t *dev = keyrox_open_with_status(&open_status);
+            if (!dev) return open_status == KR_TARGET_ABSENT ? 1 : open_status;
             int result = keyrox_get_status(dev, NULL, NULL, NULL, NULL, NULL, 0);
             keyrox_close(dev);
             return result == 0 ? 0 : 1;

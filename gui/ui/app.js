@@ -824,7 +824,7 @@
     if (!status || !status.connected) {
       state.connected = false;
       if (statusDot) statusDot.className = 'status-dot';
-      if (statusText) statusText.textContent = 'Отключено — подключите Red Square Keyrox TKL';
+      if (statusText) statusText.textContent = 'Нет подтверждённого устройства — подключите одну Keyrox TKL';
       return;
     }
 

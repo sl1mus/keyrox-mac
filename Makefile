@@ -26,6 +26,8 @@ test:
 	@./tests/test_parse
 	$(CC) $(CFLAGS) -I. tests/test_recovery.c -o tests/test_recovery
 	@./tests/test_recovery
+	$(CC) $(CFLAGS) -I. tests/test_boot_session.c -o tests/test_boot_session
+	@./tests/test_boot_session
 	$(CC) $(OBJCFLAGS) -I. tests/test_service.m -framework Foundation -o tests/test_service
 	@./tests/test_service
 	$(CC) $(OBJCFLAGS) -I. tests/test_gui_validation.m -framework Foundation -framework CoreFoundation -o tests/test_gui_validation
@@ -44,7 +46,7 @@ test-webkit: gui
 $(TARGET): $(OBJ)
 	$(CC) $(OBJ) $(LDFLAGS) -o $@
 
-$(OBJ): keyrox_proto.h keyrox_hid.h keyrox_keys.h keyrox_reset.h keyrox_parse.h keyrox_transport_internal.h keyrox_recovery.h keyrox_service.h
+$(OBJ): keyrox_proto.h keyrox_hid.h keyrox_keys.h keyrox_reset.h keyrox_parse.h keyrox_transport_internal.h keyrox_recovery.h keyrox_target_policy.h keyrox_boot_session.h keyrox_service.h
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -57,7 +59,7 @@ universal:
 	$(MAKE) -C daemon universal
 
 clean:
-	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation tests/test_recovery tests/test_service tests/test_bridge_policy tests/test_webkit_smoke
+	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation tests/test_recovery tests/test_service tests/test_bridge_policy tests/test_webkit_smoke tests/test_boot_session
 	$(MAKE) -C daemon clean
 	$(MAKE) -C gui clean
 

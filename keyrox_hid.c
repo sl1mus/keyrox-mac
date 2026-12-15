@@ -1,6 +1,8 @@
 #include "keyrox_hid.h"
 #include "keyrox_transport_internal.h"
 #include "keyrox_keys.h"
+#include "keyrox_reset.h"
+#include <IOKit/IOKitLib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +10,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include "keyrox_boot_session.h"
 #include <CoreFoundation/CoreFoundation.h>
 
 static CFMutableDictionaryRef create_matching_dict(uint32_t vid, uint32_t pid, uint32_t usage_page, uint32_t usage) {
@@ -21,6 +24,14 @@ static CFMutableDictionaryRef create_matching_dict(uint32_t vid, uint32_t pid, u
     CFNumberRef cf_page = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &usage_page);
     CFNumberRef cf_usage = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &usage);
 
+    if (!cf_vid || !cf_pid || !cf_page || !cf_usage) {
+        if (cf_vid) CFRelease(cf_vid);
+        if (cf_pid) CFRelease(cf_pid);
+        if (cf_page) CFRelease(cf_page);
+        if (cf_usage) CFRelease(cf_usage);
+        CFRelease(dict);
+        return NULL;
+    }
     CFDictionarySetValue(dict, CFSTR(kIOHIDVendorIDKey), cf_vid);
     CFDictionarySetValue(dict, CFSTR(kIOHIDProductIDKey), cf_pid);
     CFDictionarySetValue(dict, CFSTR(kIOHIDPrimaryUsagePageKey), cf_page);
@@ -34,7 +45,37 @@ static CFMutableDictionaryRef create_matching_dict(uint32_t vid, uint32_t pid, u
     return dict;
 }
 
-keyrox_device_t *keyrox_open(void) {
+/* Prove that this HID service descends from the selected USB registry entry.
+ * The initial service is borrowed; each parent returned by IOKit is retained. */
+static bool hid_belongs_to_usb(IOHIDDeviceRef device, uint64_t usb_id) {
+    if (!device || !usb_id) return false;
+    io_registry_entry_t entry = IOHIDDeviceGetService(device);
+    bool owned = false;
+    for (unsigned depth = 0; entry && depth < 32; ++depth) {
+        uint64_t id = 0;
+        if (IORegistryEntryGetRegistryEntryID(entry, &id) == KERN_SUCCESS && id == usb_id) {
+            if (owned) IOObjectRelease(entry);
+            return true;
+        }
+        io_registry_entry_t parent = IO_OBJECT_NULL;
+        kern_return_t rc = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent);
+        if (owned) IOObjectRelease(entry);
+        entry = rc == KERN_SUCCESS ? parent : IO_OBJECT_NULL;
+        owned = entry != IO_OBJECT_NULL;
+    }
+    if (owned) IOObjectRelease(entry);
+    return false;
+}
+
+keyrox_device_t *keyrox_open_with_status(int *open_status) {
+    if (open_status) *open_status = KR_TARGET_UNKNOWN;
+    uint64_t usb_id = 0;
+    int target = keyrox_usb_target_status(&usb_id);
+    if (!keyrox_target_matches(target, usb_id, usb_id)) {
+        if (open_status && target != KR_TARGET_OK) *open_status = target;
+        fprintf(stderr, "[-] No unique verified Keyrox USB target (status=%d)\n", target);
+        return NULL;
+    }
     IOHIDManagerRef manager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
     if (!manager) {
         fprintf(stderr, "[-] Failed to create IOHIDManager\n");
@@ -49,10 +90,13 @@ keyrox_device_t *keyrox_open(void) {
     }
     for (size_t i = 0; i < sizeof(s_supported_pids) / sizeof(s_supported_pids[0]); ++i) {
         CFMutableDictionaryRef dict = create_matching_dict(KEYROX_VID, s_supported_pids[i], KEYROX_USAGE_PAGE, KEYROX_USAGE);
-        if (dict) {
-            CFArrayAppendValue(matches, dict);
-            CFRelease(dict);
+        if (!dict) {
+            CFRelease(matches);
+            CFRelease(manager);
+            return NULL;
         }
+        CFArrayAppendValue(matches, dict);
+        CFRelease(dict);
     }
     IOHIDManagerSetDeviceMatchingMultiple(manager, matches);
     CFRelease(matches);
@@ -72,32 +116,15 @@ keyrox_device_t *keyrox_open(void) {
     }
 
     CFIndex count = CFSetGetCount(dev_set);
-    if (count <= 0) {
-        CFRelease(dev_set);
-        IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
-        CFRelease(manager);
-        return NULL;
-    }
-
     IOHIDDeviceRef dev_ref = NULL;
-    const void *values[count];
-    CFSetGetValues(dev_set, values);
-
-    /* Specifically select Vendor Control Interface (UsagePage 0xFF00 / 65280).
-     * Picking values[0] at random could select mouse (usage 1:2) or standard keyboard (usage 1:6),
-     * which reject vendor 64-byte feature reports with 0xe00002d6.
-     */
-    for (CFIndex i = 0; i < count; i++) {
-        IOHIDDeviceRef candidate = (IOHIDDeviceRef)values[i];
-        long page = 0;
-        CFNumberRef np = (CFNumberRef)IOHIDDeviceGetProperty(candidate, CFSTR(kIOHIDPrimaryUsagePageKey));
-        if (np) CFNumberGetValue(np, kCFNumberLongType, &page);
-        if (page == KEYROX_USAGE_PAGE) {
-            dev_ref = candidate;
-            break;
-        }
+    if (count == 1) {
+        const void *value = NULL;
+        CFSetGetValues(dev_set, &value);
+        dev_ref = (IOHIDDeviceRef)value;
     }
-    if (!dev_ref) {
+    if (!dev_ref || !hid_belongs_to_usb(dev_ref, usb_id)) {
+        if (open_status && count != 1) *open_status = keyrox_target_count(count > 1 ? 2 : 0, true);
+        fprintf(stderr, "[-] HID target ambiguous or not associated with selected USB device\n");
         CFRelease(dev_set);
         IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
         CFRelease(manager);
@@ -116,8 +143,12 @@ keyrox_device_t *keyrox_open(void) {
 
     kdev->manager = manager;
     kdev->device = dev_ref;
+    kdev->usb_registry_id = usb_id;
+    if (open_status) *open_status = KR_TARGET_OK;
     return kdev;
 }
+
+keyrox_device_t *keyrox_open(void) { return keyrox_open_with_status(NULL); }
 
 void keyrox_close(keyrox_device_t *dev) {
     if (!dev) return;
@@ -160,6 +191,12 @@ static int lock_transport(void) {
 
 static int send_packet_unlocked(keyrox_device_t *dev, const keyrox_packet_t *pkt) {
     if (!dev || !dev->device || !pkt) return -1;
+    uint64_t current = 0;
+    int target = keyrox_usb_target_status(&current);
+    if (!keyrox_target_matches(target, dev->usb_registry_id, current)) {
+        fprintf(stderr, "[-] HID write refused: USB target changed or is not unique\n");
+        return -1;
+    }
     IOReturn ret = IOHIDDeviceSetReport(dev->device,
                                         kIOHIDReportTypeFeature,
                                         0,
@@ -377,7 +414,7 @@ static int save_backlight_data(CFStringRef key, CFDataRef data) {
 }
 
 static CFDataRef copy_backlight_data(CFStringRef key) {
-    CFPreferencesAppSynchronize(backlight_domain);
+    if (!CFPreferencesAppSynchronize(backlight_domain)) return NULL;
     CFPropertyListRef value = CFPreferencesCopyAppValue(key, backlight_domain);
     if (value && CFGetTypeID(value) != CFDataGetTypeID()) {
         CFRelease(value);
@@ -388,9 +425,57 @@ static CFDataRef copy_backlight_data(CFStringRef key) {
 
 #endif
 
+/* One bounded slot per record type. Scope to a boot session AND the USB
+ * registry entry. Never use pre-v2 records, which lack device identity. */
+enum { KR_SCOPE_LENGTH = 4 + 8 + KR_BOOT_ID_LENGTH };
+#ifdef KEYROX_TEST_TRANSPORT
+static bool backlight_boot_id(char out[KR_BOOT_ID_LENGTH + 1]);
+#else
+static bool backlight_boot_id(char out[KR_BOOT_ID_LENGTH + 1]) {
+    return keyrox_read_boot_id(out);
+}
+#endif
+static bool make_backlight_scope(keyrox_device_t *dev, uint8_t scope[KR_SCOPE_LENGTH]) {
+    char boot[KR_BOOT_ID_LENGTH + 1] = {0};
+    if (!dev || !dev->usb_registry_id || !backlight_boot_id(boot) ||
+        !keyrox_valid_boot_id(boot)) return false;
+    memcpy(scope, "KRB2", 4);
+    for (unsigned i = 0; i < 8; ++i)
+        scope[4+i] = (uint8_t)(dev->usb_registry_id >> (8*i));
+    memcpy(scope + 12, boot, KR_BOOT_ID_LENGTH);
+    return true;
+}
+static CFDataRef copy_scoped_backlight(CFStringRef key, const uint8_t scope[KR_SCOPE_LENGTH]) {
+    CFDataRef raw = copy_backlight_data(key);
+    if (!raw) return NULL;
+    CFDataRef result = NULL;
+    CFIndex length = CFDataGetLength(raw);
+    const UInt8 *bytes = CFDataGetBytePtr(raw);
+    if (length > KR_SCOPE_LENGTH && length <= (CFIndex)(KR_SCOPE_LENGTH + 1 + sizeof(keyrox_packet_t)) &&
+        memcmp(bytes, scope, KR_SCOPE_LENGTH) == 0)
+        result = CFDataCreate(kCFAllocatorDefault, bytes + KR_SCOPE_LENGTH, length - KR_SCOPE_LENGTH);
+    CFRelease(raw);
+    return result;
+}
+static int save_scoped_backlight(CFStringRef key, const uint8_t scope[KR_SCOPE_LENGTH], CFDataRef data) {
+    if (!data) return save_backlight_data(key, NULL);
+    CFIndex n = CFDataGetLength(data);
+    if (n <= 0 || n > (CFIndex)(1 + sizeof(keyrox_packet_t))) return -1;
+    UInt8 buffer[KR_SCOPE_LENGTH + 1 + sizeof(keyrox_packet_t)];
+    memcpy(buffer, scope, KR_SCOPE_LENGTH);
+    memcpy(buffer + KR_SCOPE_LENGTH, CFDataGetBytePtr(data), n);
+    CFDataRef wrapped = CFDataCreate(kCFAllocatorDefault, buffer, KR_SCOPE_LENGTH + n);
+    if (!wrapped) return -1;
+    int result = save_backlight_data(key, wrapped);
+    CFRelease(wrapped);
+    return result;
+}
+
 /* Called under the transport lock so the saved state matches the dimmed frame. */
 static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping) {
-    const CFStringRef state_key = CFSTR("DisplaySleepState");
+    uint8_t scope[KR_SCOPE_LENGTH];
+    if (!make_backlight_scope(dev, scope)) return -1;
+    const CFStringRef state_key = CFSTR("DisplaySleepStateV2");
     uint8_t effect;
     if (read_packet_unlocked(dev, KEYROX_CMD_EFFECT, 0, 0, &effect, 1) != 0 ||
         keyrox_mode_from_wire(effect) < 0) return -1;
@@ -399,22 +484,22 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
     size_t payload_size = custom ? sizeof(keyrox_packet_t) : MODE_PARAM_SIZE;
     uint8_t saved[1 + sizeof(keyrox_packet_t)] = {effect};
     keyrox_packet_t packet;
-    CFDataRef state = copy_backlight_data(state_key);
+    CFDataRef state = copy_scoped_backlight(state_key, scope);
     bool have_saved = false;
     if (state) {
         have_saved = CFDataGetLength(state) == (CFIndex)(1 + payload_size) &&
                      CFDataGetBytePtr(state)[0] == effect;
         if (have_saved) memcpy(saved, CFDataGetBytePtr(state), 1 + payload_size);
         CFRelease(state);
-        if (!have_saved && save_backlight_data(state_key, NULL) != 0) return -1;
+        if (!have_saved && save_scoped_backlight(state_key, scope, NULL) != 0) return -1;
     }
     if (!sleeping && !have_saved) return 0;
 
     if (custom) {
-        CFDataRef matrix = copy_backlight_data(CFSTR("LastMatrixFrame"));
+        CFDataRef matrix = copy_scoped_backlight(CFSTR("LastMatrixFrameV2"), scope);
         if (!matrix || CFDataGetLength(matrix) != sizeof(packet)) {
             if (matrix) CFRelease(matrix);
-            return sleeping ? -1 : save_backlight_data(state_key, NULL);
+            return sleeping ? -1 : save_scoped_backlight(state_key, scope, NULL);
         }
         memcpy(&packet, CFDataGetBytePtr(matrix), sizeof(packet));
         CFRelease(matrix);
@@ -422,7 +507,7 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
             packet.offset != 0 || packet.subcmd != 0) return -1;
 
         bool same_frame = have_saved && memcmp(&packet, saved + 1, sizeof(packet)) == 0;
-        if (!sleeping && !same_frame) return save_backlight_data(state_key, NULL);
+        if (!sleeping && !same_frame) return save_scoped_backlight(state_key, scope, NULL);
         if (sleeping) {
             /* The saved frame is intent, not proof of a successful USB write.
              * Re-send the idempotent dimmed frame on retry; never overwrite a newer frame. */
@@ -430,7 +515,7 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
                 memcpy(saved + 1, &packet, sizeof(packet));
                 state = CFDataCreate(kCFAllocatorDefault, saved, 1 + payload_size);
                 if (!state) return -1;
-                int persisted = save_backlight_data(state_key, state);
+                int persisted = save_scoped_backlight(state_key, scope, state);
                 CFRelease(state);
                 if (persisted != 0) return -1;
             }
@@ -448,14 +533,14 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
                 memcpy(saved + 1, params, sizeof(params));
                 state = CFDataCreate(kCFAllocatorDefault, saved, 1 + payload_size);
                 if (!state) return -1;
-                int persisted = save_backlight_data(state_key, state);
+                int persisted = save_scoped_backlight(state_key, scope, state);
                 CFRelease(state);
                 if (persisted != 0) return -1;
             }
             params[MODE_BRIGHTNESS] = 32;
         } else {
             /* Keep changes made to the effect while the screen was asleep. */
-            if (params[MODE_BRIGHTNESS] != 32) return save_backlight_data(state_key, NULL);
+            if (params[MODE_BRIGHTNESS] != 32) return save_scoped_backlight(state_key, scope, NULL);
             params[MODE_BRIGHTNESS] = saved[1 + MODE_BRIGHTNESS];
         }
         keyrox_packet_init(&packet, KEYROX_CMD_CUSTOM_LED, effect, 0, params, sizeof(params));
@@ -467,7 +552,7 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
         if (read_packet_unlocked(dev, KEYROX_CMD_CUSTOM_LED, effect, 0, actual, sizeof(actual)) != 0 ||
             memcmp(actual, packet.data, sizeof(actual)) != 0) return -1;
     }
-    return sleeping ? 0 : save_backlight_data(state_key, NULL);
+    return sleeping ? 0 : save_scoped_backlight(state_key, scope, NULL);
 }
 
 int keyrox_sync_display_brightness(keyrox_device_t *dev, bool sleeping) {
@@ -481,6 +566,12 @@ int keyrox_sync_display_brightness(keyrox_device_t *dev, bool sleeping) {
 
 static int keyrox_stream_matrix_unlocked(keyrox_device_t *dev, const keyrox_color_t *colors, size_t count) {
     if (!dev || !colors || count != KEYROX_TKL_KEY_COUNT) return -1;
+    uint8_t scope[KR_SCOPE_LENGTH];
+    if (!make_backlight_scope(dev, scope)) return -1;
+    /* An explicit matrix update supersedes any saved sleep snapshot. Invalidate
+     * both records before USB writes: a failed update must not replay old data. */
+    if (save_scoped_backlight(CFSTR("LastMatrixFrameV2"), scope, NULL) != 0 ||
+        save_scoped_backlight(CFSTR("DisplaySleepStateV2"), scope, NULL) != 0) return -1;
     if (select_effect(dev, (uint8_t)keyrox_mode_to_wire(KEYROX_MODE_CUSTOM)) != 0) return -1;
     keyrox_packet_t pkt;
     keyrox_matrix_packet_init(&pkt, colors, count);
@@ -488,7 +579,7 @@ static int keyrox_stream_matrix_unlocked(keyrox_device_t *dev, const keyrox_colo
     if (result == 0) {
         CFDataRef frame = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&pkt, sizeof(pkt));
         if (frame) {
-            result = save_backlight_data(CFSTR("LastMatrixFrame"), frame);
+            result = save_scoped_backlight(CFSTR("LastMatrixFrameV2"), scope, frame);
             CFRelease(frame);
         } else result = -1;
     }
@@ -734,9 +825,18 @@ int keyrox_get_status(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *ou
 int keyrox_transport_acquire(void) { return lock_transport(); }
 void keyrox_transport_release(int token) { unlock_transport(token); }
 
-int keyrox_probe_locked(void) {
-    keyrox_device_t *dev = keyrox_open();
-    if (!dev) return -1;
+int keyrox_probe_locked(uint64_t expected_usb_id) {
+    uint64_t current = 0;
+    int target = keyrox_usb_target_status(&current);
+    if (target == KR_TARGET_ABSENT) return -1;
+    if (!keyrox_target_matches(target, expected_usb_id, current)) return -6;
+    int open_status;
+    keyrox_device_t *dev = keyrox_open_with_status(&open_status);
+    if (!dev) return open_status == KR_TARGET_ABSENT ? -1 : -6;
+    if (dev->usb_registry_id != expected_usb_id) {
+        keyrox_close(dev);
+        return -6;
+    }
     int status = keyrox_get_status_unlocked(dev, NULL, NULL, NULL, NULL, NULL, 0);
     keyrox_close(dev);
     return status;
