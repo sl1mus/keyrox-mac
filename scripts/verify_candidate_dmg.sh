@@ -31,7 +31,8 @@ test -d "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 for exe in "$app/Contents/MacOS/Keyrox" "$app/Contents/MacOS/keyrox-watchdog" "$root/keyrox-ctl" "$root/daemon/keyrox-watchdog"; do
   test -f "$exe"
-  lipo -verify_arch arm64 x86_64 "$exe"
+  lipo "$exe" -verify_arch arm64 x86_64
+  lipo -archs "$exe"
   echo "PASS: universal $(basename "$exe")"
 done
 plutil -lint "$app/Contents/Info.plist"
