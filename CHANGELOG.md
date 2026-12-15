@@ -3,6 +3,8 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Share a user-session LaunchAgent manager between CLI and GUI, use argument-based launchctl calls and structured plist serialization, verify registration and roll back failed replacements.
+- Distinguish registered, running and unknown service states; refuse automatic legacy removal during installation.
 - Serialize USB reset/re-enumeration with HID transactions; automatic recovery rechecks health under the lock before resetting, and busy transport does not trigger a reset.
 - Move Watchdog USB checks and brightness synchronization to a serial work queue, coalesce pending checks, and handle termination on dispatch signal sources.
 - Hold the system idle-sleep assertion only while the last health check confirms a responding keyboard.

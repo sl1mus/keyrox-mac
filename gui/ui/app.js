@@ -780,8 +780,17 @@
   // Watchdog Background Daemon Toggle
   let watchdogInstalled = false;
   let watchdogRunning = false;
+  let watchdogStateKnown = false;
+  let watchdogActionPending = false;
 
   document.getElementById('btn-toggle-watchdog')?.addEventListener('click', () => {
+    if (watchdogActionPending) return;
+    if (!watchdogStateKnown) {
+      showToast('Повторная проверка состояния службы...');
+      sendToNative({ action: 'getWatchdogStatus' });
+      return;
+    }
+    watchdogActionPending = true;
     if (watchdogInstalled || watchdogRunning) {
       showToast('Остановка и удаление фоновой службы...');
       sendToNative({ action: 'uninstallWatchdog' });
@@ -971,6 +980,8 @@
 
   window.onWatchdogStatus = function(status) {
     if (!status) return;
+    watchdogActionPending = false;
+    watchdogStateKnown = status.known === true;
     watchdogInstalled = !!status.installed;
     watchdogRunning = !!status.running;
 
@@ -978,7 +989,13 @@
     const btnText = document.getElementById('btn-toggle-watchdog-text');
     const infoWatchdog = document.getElementById('info-watchdog');
 
-    if (status.running || status.installed) {
+    if (!watchdogStateKnown) {
+      if (badge) { badge.textContent = 'Состояние неизвестно'; badge.className = 'info-val code text-orange'; }
+      if (infoWatchdog) { infoWatchdog.textContent = 'Не подтверждено'; infoWatchdog.className = 'info-val code text-orange'; }
+      if (btnText) btnText.textContent = 'Повторить проверку состояния';
+      return;
+    }
+    if (status.running) {
       if (badge) {
         badge.textContent = status.pid ? `PID ${status.pid} (24/7)` : 'Служба активна (24/7)';
         badge.className = 'info-val code text-green';
@@ -988,6 +1005,10 @@
         infoWatchdog.textContent = 'In-App + Daemon (24/7)';
         infoWatchdog.className = 'info-val status-active';
       }
+    } else if (status.installed) {
+      if (badge) { badge.textContent = 'Установлен, не запущен'; badge.className = 'info-val code text-orange'; }
+      if (btnText) btnText.textContent = 'Удалить фоновую службу';
+      if (infoWatchdog) { infoWatchdog.textContent = 'Не запущен'; infoWatchdog.className = 'info-val code text-orange'; }
     } else {
       if (badge) {
         badge.textContent = 'Только пока открыто окно';

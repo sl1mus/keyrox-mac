@@ -28,3 +28,5 @@ profiles.json
 /tests/test_gui_validation
 
 /tests/test_recovery
+
+/tests/test_service

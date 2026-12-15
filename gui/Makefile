@@ -11,7 +11,7 @@ MACOS_DIR = $(CONTENTS)/MacOS
 RESOURCES_DIR = $(CONTENTS)/Resources
 
 C_SRCS = ../keyrox_hid.c ../keyrox_proto.c
-OBJC_SRCS = src/main.m src/AppDelegate.m ../keyrox_reset.m
+OBJC_SRCS = src/main.m src/AppDelegate.m ../keyrox_reset.m ../keyrox_service.m
 
 ARCH_FLAGS ?=
 
@@ -21,7 +21,7 @@ universal:
 	$(MAKE) clean
 	$(MAKE) ARCH_FLAGS="-arch arm64 -arch x86_64"
 
-$(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.github.sl1mus.keyrox-watchdog.plist ../keyrox_proto.h ../keyrox_hid.h ../keyrox_keys.h ../keyrox_reset.h ../keyrox_transport_internal.h ../keyrox_recovery.h src/AppDelegate.h src/KeyroxValidation.h Info.plist ui/index.html ui/style.css ui/app.js ui/keys.js $(wildcard assets/*)
+$(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.github.sl1mus.keyrox-watchdog.plist ../keyrox_proto.h ../keyrox_hid.h ../keyrox_keys.h ../keyrox_reset.h ../keyrox_transport_internal.h ../keyrox_recovery.h ../keyrox_service.h src/AppDelegate.h src/KeyroxValidation.h Info.plist ui/index.html ui/style.css ui/app.js ui/keys.js $(wildcard assets/*)
 	@echo "===> Creating App Bundle structure..."
 	@mkdir -p $(MACOS_DIR) $(RESOURCES_DIR)/ui/assets
 	@echo "===> Compiling Mach-O executable..."
