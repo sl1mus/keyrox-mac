@@ -87,6 +87,11 @@ TEST(test_string_to_mode_names_and_numeric) {
     assert(keyrox_string_to_mode("19") == KEYROX_MODE_MULTIZONE);
     assert(keyrox_string_to_mode("20") == -1);
     assert(keyrox_string_to_mode("-1") == -1);
+    assert(keyrox_string_to_mode("-0") == -1);
+    assert(keyrox_string_to_mode("+1") == -1);
+    assert(keyrox_string_to_mode(" 1") == -1);
+    assert(keyrox_string_to_mode("1 ") == -1);
+    assert(keyrox_string_to_mode("99999999999999999999999999") == -1);
 }
 
 TEST(test_string_to_mode_case_insensitive) {

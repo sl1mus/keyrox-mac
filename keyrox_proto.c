@@ -1,5 +1,6 @@
 #include "keyrox_proto.h"
 #include "keyrox_keys.h"
+#include "keyrox_parse.h"
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
@@ -73,14 +74,8 @@ const char *keyrox_mode_to_string(keyrox_mode_t mode) {
 
 int keyrox_string_to_mode(const char *str) {
     if (!str) return -1;
-    char *endptr = NULL;
-    long val = strtol(str, &endptr, 10);
-    if (endptr != str && *endptr == '\0') {
-        if (val >= 0 && val < KEYROX_MODE_COUNT) {
-            return (int)val;
-        }
-        return -1;
-    }
+    int val;
+    if (keyrox_parse_uint(str, 0, KEYROX_MODE_COUNT - 1, &val) == 0) return val;
 
     for (int i = 0; i < KEYROX_MODE_COUNT; ++i) {
         if (s_mode_names[i] && strcasecmp(str, s_mode_names[i]) == 0) {

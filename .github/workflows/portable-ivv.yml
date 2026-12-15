@@ -1,0 +1,26 @@
+name: Portable IV&V
+
+on:
+  push:
+    branches: [ main, verification/portable-fuzz-coverage ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Sanitizers, static analysis, fuzzing and coverage
+        env:
+          CC: clang-18
+          LLVM_PROFDATA: llvm-profdata-18
+          LLVM_COV: llvm-cov-18
+        run: bash scripts/run_portable_ivv.sh
