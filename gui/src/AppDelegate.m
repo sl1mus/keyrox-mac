@@ -107,7 +107,7 @@
     [readSettingsItem setTarget:self];
     [deviceMenu addItem:readSettingsItem];
 
-    NSMenuItem *saveProfileItem = [[NSMenuItem alloc] initWithTitle:@"Сохранить профиль во Flash"
+    NSMenuItem *saveProfileItem = [[NSMenuItem alloc] initWithTitle:@"Сохранить локальный профиль"
                                                              action:@selector(menuSaveProfile:)
                                                       keyEquivalent:@"s"];
     [saveProfileItem setTarget:self];
@@ -343,7 +343,7 @@
                 @"brightness": @(bright),
                 @"speed": @(speed),
                 @"profile": profile == KEYROX_NO_PRESET ? [NSNull null] : @(profile),
-                @"fw": [NSString stringWithUTF8String:fw]
+                @"fw": [NSString stringWithUTF8String:fw] ?: @""
             };
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self sendJSEvent:@"onDeviceStatus" data:status];
@@ -435,36 +435,36 @@
     }
     if ([action isEqualToString:@"saveProfileToFile"]) {
         NSDictionary *data = dict[@"data"];
-        if (data) {
+        BOOL ok = NO;
+        if ([data isKindOfClass:[NSDictionary class]] && [NSJSONSerialization isValidJSONObject:data]) {
             NSString *appSupport = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
             NSString *dir = [appSupport stringByAppendingPathComponent:@"Keyrox"];
-            [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
             NSString *filePath = [dir stringByAppendingPathComponent:@"profiles.json"];
             NSData *jsonData = [NSJSONSerialization dataWithJSONObject:data options:NSJSONWritingPrettyPrinted error:nil];
-            [jsonData writeToFile:filePath atomically:YES];
-            NSLog(@"[Keyrox] Saved profiles to %@", filePath);
+            ok = jsonData && jsonData.length <= 1024 * 1024 &&
+                 [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil] &&
+                 [jsonData writeToFile:filePath options:NSDataWritingAtomic error:nil];
         }
+        [self sendJSEvent:@"onProfileSaved" data:@{@"saved": @(ok)}];
         return;
     }
     if ([action isEqualToString:@"loadProfilesFromFile"]) {
         NSString *appSupport = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
         NSString *filePath = [[appSupport stringByAppendingPathComponent:@"Keyrox"] stringByAppendingPathComponent:@"profiles.json"];
         if ([[NSFileManager defaultManager] fileExistsAtPath:filePath]) {
-            NSData *jsonData = [NSData dataWithContentsOfFile:filePath];
-            if (jsonData) {
-                NSDictionary *profilesData = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
-                if (profilesData) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        [self sendJSEvent:@"onProfilesLoaded" data:profilesData];
-                    });
-                }
-            }
+            NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:filePath error:nil];
+            NSData *jsonData = attributes && [attributes fileSize] <= 1024 * 1024 ? [NSData dataWithContentsOfFile:filePath] : nil;
+            id profilesData = jsonData && jsonData.length <= 1024 * 1024 ?
+                [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil] : nil;
+            if ([profilesData isKindOfClass:[NSDictionary class]]) {
+                [self sendJSEvent:@"onProfilesLoaded" data:profilesData];
+            } else [self sendJSEvent:@"onToastMessage" data:@{@"message": @"Локальный файл профилей не прочитан; исходный файл сохранён"}];
         }
         return;
     }
     if ([action isEqualToString:@"exportProfilesToFile"]) {
         NSDictionary *data = dict[@"data"];
-        if (!data) return;
+        if (![data isKindOfClass:[NSDictionary class]] || ![NSJSONSerialization isValidJSONObject:data]) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             NSSavePanel *savePanel = [NSSavePanel savePanel];
             savePanel.title = @"Экспорт настроек Keyrox";
@@ -475,9 +475,8 @@
                     NSURL *url = savePanel.URL;
                     if (url) {
                         NSData *jsonData = [NSJSONSerialization dataWithJSONObject:data options:NSJSONWritingPrettyPrinted error:nil];
-                        [jsonData writeToURL:url atomically:YES];
-                        NSLog(@"[Keyrox] Exported profiles to %@", url.path);
-                        [self sendJSEvent:@"onToastMessage" data:@{@"message": [NSString stringWithFormat:@"Настройки экспортированы: %@", [url lastPathComponent]]}];
+                        BOOL ok = jsonData && [jsonData writeToURL:url options:NSDataWritingAtomic error:nil];
+                        [self sendJSEvent:@"onToastMessage" data:@{@"message": ok ? @"Локальные профили экспортированы" : @"Ошибка экспорта профилей"}];
                     }
                 }
             }];
@@ -496,14 +495,15 @@
                 if (result == NSModalResponseOK) {
                     NSURL *url = openPanel.URL;
                     if (url) {
-                        NSData *jsonData = [NSData dataWithContentsOfURL:url];
-                        if (jsonData) {
+                        NSNumber *fileSize = nil;
+                        [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+                        NSData *jsonData = fileSize && fileSize.unsignedLongLongValue <= 1024 * 1024 ? [NSData dataWithContentsOfURL:url] : nil;
+                        if (jsonData && jsonData.length <= 1024 * 1024) {
                             NSDictionary *profilesData = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
-                            if (profilesData) {
+                            if ([profilesData isKindOfClass:[NSDictionary class]]) {
                                 [self sendJSEvent:@"onProfilesLoaded" data:profilesData];
-                                [self sendJSEvent:@"onToastMessage" data:@{@"message": [NSString stringWithFormat:@"Импортированы настройки из %@", [url lastPathComponent]]}];
-                            }
-                        }
+                            } else [self sendJSEvent:@"onToastMessage" data:@{@"message": @"Некорректный файл профилей"}];
+                        } else [self sendJSEvent:@"onToastMessage" data:@{@"message": @"Не удалось прочитать файл профилей (лимит 1 МБ)"}];
                     }
                 }
             }];
@@ -556,9 +556,19 @@
             int val;
             if (KRReadInteger(dict[@"value"], 0, 4, &val)) result = keyrox_set_speed(dev, (uint8_t)val);
         }
-        else if ([action isEqualToString:@"setProfile"]) {
-            int val;
-            if (KRReadInteger(dict[@"profile"], 0, 4, &val)) result = keyrox_set_profile(dev, (uint8_t)val);
+        else if ([action isEqualToString:@"applyLightingProfile"]) {
+            int mode, bright, speed, dir, r, g, b, br, bg, bb;
+            if (KRReadInteger(dict[@"mode"], 0, KEYROX_MODE_COUNT - 1, &mode) &&
+                KRReadInteger(dict[@"brightness"], 0, 4, &bright) &&
+                KRReadInteger(dict[@"speed"], 0, 4, &speed) &&
+                KRReadInteger(dict[@"dir"], 0, 3, &dir) &&
+                KRReadInteger(dict[@"r"], 0, 255, &r) && KRReadInteger(dict[@"g"], 0, 255, &g) &&
+                KRReadInteger(dict[@"b"], 0, 255, &b) && KRReadInteger(dict[@"bg_r"], 0, 255, &br) &&
+                KRReadInteger(dict[@"bg_g"], 0, 255, &bg) && KRReadInteger(dict[@"bg_b"], 0, 255, &bb)) {
+                keyrox_rgb_t fg = {(uint8_t)r, (uint8_t)g, (uint8_t)b};
+                keyrox_rgb_t back = {(uint8_t)br, (uint8_t)bg, (uint8_t)bb};
+                result = keyrox_apply_lighting(dev, (keyrox_mode_t)mode, (uint8_t)bright, (uint8_t)speed, (keyrox_direction_t)dir, fg, back);
+            }
         }
         else if ([action isEqualToString:@"setColor"]) {
             int r, g, b, mode, bg_r, bg_g, bg_b;
@@ -635,7 +645,6 @@
         }
         else if ([action isEqualToString:@"restoreDefaults"]) {
             result = keyrox_restore_default_modes(dev);
-            if (result == 0) result = keyrox_set_profile(dev, 0);
             if (result == 0) result = keyrox_reset_remap(dev);
             if (result == 0) result = keyrox_reset_macro(dev);
             if (result == 0) result = keyrox_save_settings(dev);

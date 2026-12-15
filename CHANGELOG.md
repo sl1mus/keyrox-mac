@@ -3,6 +3,8 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Separate local snapshots P1–P4 from hardware effects; reject unverified hardware profile switching, make lighting application and Flash save explicit, and validate imported snapshots.
+- Report unknown firmware rather than inventing a firmware value.
 - Share a user-session LaunchAgent manager between CLI and GUI, use argument-based launchctl calls and structured plist serialization, verify registration and roll back failed replacements.
 - Distinguish registered, running and unknown service states; refuse automatic legacy removal during installation.
 - Serialize USB reset/re-enumeration with HID transactions; automatic recovery rechecks health under the lock before resetting, and busy transport does not trigger a reset.

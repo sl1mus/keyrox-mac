@@ -24,7 +24,7 @@ jobs:
           make all
 
       - name: Run GUI profile rendering regression
-        run: node --test tests/test_remap_render.js tests/test_hardware_result.js
+        run: node --test tests/test_remap_render.js tests/test_hardware_result.js tests/test_local_profiles.js
 
       - name: Run Protocol Unit Tests
         run: |

@@ -72,7 +72,7 @@
 
       <div class="profile-selector">
         <div class="profile-group">
-          <span class="profile-label">Профиль:</span>
+          <span class="profile-label" title="Локальные снимки, не аппаратные банки">Локальный профиль:</span>
           <div class="profile-pills">
             <button class="profile-btn active" data-profile="0">P1</button>
             <button class="profile-btn" data-profile="1">P2</button>
@@ -82,7 +82,7 @@
         </div>
         <div class="nav-divider"></div>
         <div class="profile-actions">
-          <button class="btn-load-profile" id="btn-load-current-profile" title="Считать текущий активный профиль и настройки с клавиатуры">
+          <button class="btn-load-profile" id="btn-load-current-profile" title="Считать режим, яркость и скорость с клавиатуры">
             <svg class="btn-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
@@ -90,14 +90,16 @@
             </svg>
             <span>Считать с клавиатуры</span>
           </button>
-          <button class="btn-save-profile" id="btn-save-current-profile" title="Сохранить текущий профиль в память контроллера и на диск">
+          <button class="btn-save-profile" id="btn-save-current-profile" title="Сохранить настройки интерфейса в локальный снимок на диске">
             <svg class="btn-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
               <polyline points="17 21 17 13 7 13 7 21"></polyline>
               <polyline points="7 3 7 8 15 8"></polyline>
             </svg>
-            <span>Сохранить профиль</span>
+            <span>Сохранить на диск</span>
           </button>
+          <button class="btn-load-profile" id="btn-apply-local-profile" title="Применить поддерживаемую подсветку; без отдельной команды Flash и переназначений">Применить подсветку</button>
+          <span id="local-profile-summary" class="profile-label"></span>
         </div>
       </div>
     </nav>
@@ -403,7 +405,7 @@
             <div class="actions-group-vertical">
               <button class="btn btn-warning" id="btn-reset-all-remaps">Сбросить все переназначения клавиш</button>
               <button class="btn btn-danger-soft" id="btn-reset-macros">Сбросить макросы</button>
-              <button class="btn btn-success" id="btn-save-remap-flash">Сохранить профиль во Flash</button>
+              <button class="btn btn-success" id="btn-save-remap-flash">Сохранить настройки во Flash</button>
             </div>
           </div>
         </div>
@@ -470,7 +472,7 @@
             </div>
 
             <div class="actions-group" style="margin-top: auto;">
-              <button class="btn btn-success" id="btn-matrix-save">Сохранить Custom Matrix во Flash</button>
+              <button class="btn btn-success" id="btn-matrix-save">Отправить команду сохранения Flash</button>
             </div>
           </div>
         </div>

@@ -103,6 +103,28 @@ int main(void) {
     assert(keyrox_get_status(&fake_device, NULL, NULL, NULL, NULL, NULL, 0) == 0);
     balanced();
     puts("PASS: HID transaction ownership, failures, readback and input bounds");
+    for (uint8_t effect = 0; effect < 4; ++effect) {
+        reset_mock(); active_effect = effect;
+        uint8_t profile = 0;
+        assert(keyrox_get_status(&fake_device, NULL, NULL, NULL, &profile, NULL, 0) == 0);
+        assert(profile == KEYROX_NO_PRESET && active_effect == effect);
+        balanced();
+    }
+    reset_mock();
+    assert(keyrox_set_profile(&fake_device, 2) != 0 && calls == 0 && acquired == 0);
+    keyrox_rgb_t fg = {9,8,7}, bg = {6,5,4};
+    assert(keyrox_apply_lighting(&fake_device, KEYROX_MODE_CUSTOM, 4, 2, KEYROX_DIR_LEFT, fg, bg) != 0 && calls == 0);
+    assert(keyrox_apply_lighting(&fake_device, KEYROX_MODE_RAIN, 4, 2, KEYROX_DIR_LEFT, fg, bg) != 0 && calls == 0);
+    assert(keyrox_apply_lighting(&fake_device, KEYROX_MODE_WAVE, 2, 4, KEYROX_DIR_RIGHT, fg, bg) == 0);
+    assert(active_effect == 0 && parameters[0] == 64 && parameters[2] == 4);
+    int total = calls;
+    balanced();
+    for (int step=1; step<=total; ++step) {
+        reset_mock(); fail_at=step;
+        assert(keyrox_apply_lighting(&fake_device, KEYROX_MODE_WAVE, 2, 4, KEYROX_DIR_RIGHT, fg, bg) != 0);
+        assert(calls==step); balanced();
+    }
+    puts("PASS: effect/profile separation, no legacy profile writes, lighting transaction and failure propagation");
     reset_mock(); fail_at = 3;
     assert(keyrox_sync_display_brightness(&fake_device, true) != 0);
     assert(parameters[0] == 127 && CFDictionaryGetCount(preferences) == 1);
