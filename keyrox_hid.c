@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 static CFMutableDictionaryRef create_matching_dict(uint32_t vid, uint32_t pid, uint32_t usage_page, uint32_t usage) {
@@ -424,9 +425,65 @@ static CFDataRef copy_backlight_data(CFStringRef key) {
 
 #endif
 
+/* One bounded slot per record type. Scope to a boot session AND the USB
+ * registry entry. Never use pre-v2 records, which lack device identity. */
+enum { KR_BOOT_ID_LENGTH = 36, KR_SCOPE_LENGTH = 4 + 8 + KR_BOOT_ID_LENGTH };
+#ifdef KEYROX_TEST_TRANSPORT
+static bool backlight_boot_id(char out[KR_BOOT_ID_LENGTH + 1]);
+#else
+static bool backlight_boot_id(char out[KR_BOOT_ID_LENGTH + 1]) {
+    size_t n = KR_BOOT_ID_LENGTH + 1;
+    return sysctlbyname("kern.bootsessionuuid", out, &n, NULL, 0) == 0 &&
+           n == KR_BOOT_ID_LENGTH + 1 && out[KR_BOOT_ID_LENGTH] == 0;
+}
+#endif
+static bool make_backlight_scope(keyrox_device_t *dev, uint8_t scope[KR_SCOPE_LENGTH]) {
+    char boot[KR_BOOT_ID_LENGTH + 1] = {0};
+    if (!dev || !dev->usb_registry_id || !backlight_boot_id(boot)) return false;
+    for (unsigned i = 0; i < KR_BOOT_ID_LENGTH; ++i) {
+        char c = boot[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F'))) return false;
+    }
+    memcpy(scope, "KRB2", 4);
+    for (unsigned i = 0; i < 8; ++i)
+        scope[4+i] = (uint8_t)(dev->usb_registry_id >> (8*i));
+    memcpy(scope + 12, boot, KR_BOOT_ID_LENGTH);
+    return true;
+}
+static CFDataRef copy_scoped_backlight(CFStringRef key, const uint8_t scope[KR_SCOPE_LENGTH]) {
+    CFDataRef raw = copy_backlight_data(key);
+    if (!raw) return NULL;
+    CFDataRef result = NULL;
+    CFIndex length = CFDataGetLength(raw);
+    const UInt8 *bytes = CFDataGetBytePtr(raw);
+    if (length > KR_SCOPE_LENGTH && length <= KR_SCOPE_LENGTH + 1 + sizeof(keyrox_packet_t) &&
+        memcmp(bytes, scope, KR_SCOPE_LENGTH) == 0)
+        result = CFDataCreate(kCFAllocatorDefault, bytes + KR_SCOPE_LENGTH, length - KR_SCOPE_LENGTH);
+    CFRelease(raw);
+    return result;
+}
+static int save_scoped_backlight(CFStringRef key, const uint8_t scope[KR_SCOPE_LENGTH], CFDataRef data) {
+    if (!data) return save_backlight_data(key, NULL);
+    CFIndex n = CFDataGetLength(data);
+    if (n <= 0 || n > 1 + sizeof(keyrox_packet_t)) return -1;
+    UInt8 buffer[KR_SCOPE_LENGTH + 1 + sizeof(keyrox_packet_t)];
+    memcpy(buffer, scope, KR_SCOPE_LENGTH);
+    memcpy(buffer + KR_SCOPE_LENGTH, CFDataGetBytePtr(data), n);
+    CFDataRef wrapped = CFDataCreate(kCFAllocatorDefault, buffer, KR_SCOPE_LENGTH + n);
+    if (!wrapped) return -1;
+    int result = save_backlight_data(key, wrapped);
+    CFRelease(wrapped);
+    return result;
+}
+
 /* Called under the transport lock so the saved state matches the dimmed frame. */
 static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping) {
-    const CFStringRef state_key = CFSTR("DisplaySleepState");
+    uint8_t scope[KR_SCOPE_LENGTH];
+    if (!make_backlight_scope(dev, scope)) return -1;
+    const CFStringRef state_key = CFSTR("DisplaySleepStateV2");
     uint8_t effect;
     if (read_packet_unlocked(dev, KEYROX_CMD_EFFECT, 0, 0, &effect, 1) != 0 ||
         keyrox_mode_from_wire(effect) < 0) return -1;
@@ -435,22 +492,22 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
     size_t payload_size = custom ? sizeof(keyrox_packet_t) : MODE_PARAM_SIZE;
     uint8_t saved[1 + sizeof(keyrox_packet_t)] = {effect};
     keyrox_packet_t packet;
-    CFDataRef state = copy_backlight_data(state_key);
+    CFDataRef state = copy_scoped_backlight(state_key, scope);
     bool have_saved = false;
     if (state) {
         have_saved = CFDataGetLength(state) == (CFIndex)(1 + payload_size) &&
                      CFDataGetBytePtr(state)[0] == effect;
         if (have_saved) memcpy(saved, CFDataGetBytePtr(state), 1 + payload_size);
         CFRelease(state);
-        if (!have_saved && save_backlight_data(state_key, NULL) != 0) return -1;
+        if (!have_saved && save_scoped_backlight(state_key, scope, NULL) != 0) return -1;
     }
     if (!sleeping && !have_saved) return 0;
 
     if (custom) {
-        CFDataRef matrix = copy_backlight_data(CFSTR("LastMatrixFrame"));
+        CFDataRef matrix = copy_scoped_backlight(CFSTR("LastMatrixFrameV2"), scope);
         if (!matrix || CFDataGetLength(matrix) != sizeof(packet)) {
             if (matrix) CFRelease(matrix);
-            return sleeping ? -1 : save_backlight_data(state_key, NULL);
+            return sleeping ? -1 : save_scoped_backlight(state_key, scope, NULL);
         }
         memcpy(&packet, CFDataGetBytePtr(matrix), sizeof(packet));
         CFRelease(matrix);
@@ -458,7 +515,7 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
             packet.offset != 0 || packet.subcmd != 0) return -1;
 
         bool same_frame = have_saved && memcmp(&packet, saved + 1, sizeof(packet)) == 0;
-        if (!sleeping && !same_frame) return save_backlight_data(state_key, NULL);
+        if (!sleeping && !same_frame) return save_scoped_backlight(state_key, scope, NULL);
         if (sleeping) {
             /* The saved frame is intent, not proof of a successful USB write.
              * Re-send the idempotent dimmed frame on retry; never overwrite a newer frame. */
@@ -466,7 +523,7 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
                 memcpy(saved + 1, &packet, sizeof(packet));
                 state = CFDataCreate(kCFAllocatorDefault, saved, 1 + payload_size);
                 if (!state) return -1;
-                int persisted = save_backlight_data(state_key, state);
+                int persisted = save_scoped_backlight(state_key, scope, state);
                 CFRelease(state);
                 if (persisted != 0) return -1;
             }
@@ -484,14 +541,14 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
                 memcpy(saved + 1, params, sizeof(params));
                 state = CFDataCreate(kCFAllocatorDefault, saved, 1 + payload_size);
                 if (!state) return -1;
-                int persisted = save_backlight_data(state_key, state);
+                int persisted = save_scoped_backlight(state_key, scope, state);
                 CFRelease(state);
                 if (persisted != 0) return -1;
             }
             params[MODE_BRIGHTNESS] = 32;
         } else {
             /* Keep changes made to the effect while the screen was asleep. */
-            if (params[MODE_BRIGHTNESS] != 32) return save_backlight_data(state_key, NULL);
+            if (params[MODE_BRIGHTNESS] != 32) return save_scoped_backlight(state_key, scope, NULL);
             params[MODE_BRIGHTNESS] = saved[1 + MODE_BRIGHTNESS];
         }
         keyrox_packet_init(&packet, KEYROX_CMD_CUSTOM_LED, effect, 0, params, sizeof(params));
@@ -503,7 +560,7 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
         if (read_packet_unlocked(dev, KEYROX_CMD_CUSTOM_LED, effect, 0, actual, sizeof(actual)) != 0 ||
             memcmp(actual, packet.data, sizeof(actual)) != 0) return -1;
     }
-    return sleeping ? 0 : save_backlight_data(state_key, NULL);
+    return sleeping ? 0 : save_scoped_backlight(state_key, scope, NULL);
 }
 
 int keyrox_sync_display_brightness(keyrox_device_t *dev, bool sleeping) {
@@ -517,6 +574,12 @@ int keyrox_sync_display_brightness(keyrox_device_t *dev, bool sleeping) {
 
 static int keyrox_stream_matrix_unlocked(keyrox_device_t *dev, const keyrox_color_t *colors, size_t count) {
     if (!dev || !colors || count != KEYROX_TKL_KEY_COUNT) return -1;
+    uint8_t scope[KR_SCOPE_LENGTH];
+    if (!make_backlight_scope(dev, scope)) return -1;
+    /* An explicit matrix update supersedes any saved sleep snapshot. Invalidate
+     * both records before USB writes: a failed update must not replay old data. */
+    if (save_scoped_backlight(CFSTR("LastMatrixFrameV2"), scope, NULL) != 0 ||
+        save_scoped_backlight(CFSTR("DisplaySleepStateV2"), scope, NULL) != 0) return -1;
     if (select_effect(dev, (uint8_t)keyrox_mode_to_wire(KEYROX_MODE_CUSTOM)) != 0) return -1;
     keyrox_packet_t pkt;
     keyrox_matrix_packet_init(&pkt, colors, count);
@@ -524,7 +587,7 @@ static int keyrox_stream_matrix_unlocked(keyrox_device_t *dev, const keyrox_colo
     if (result == 0) {
         CFDataRef frame = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&pkt, sizeof(pkt));
         if (frame) {
-            result = save_backlight_data(CFSTR("LastMatrixFrame"), frame);
+            result = save_scoped_backlight(CFSTR("LastMatrixFrameV2"), scope, frame);
             CFRelease(frame);
         } else result = -1;
     }
