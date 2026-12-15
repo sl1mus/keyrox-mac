@@ -86,8 +86,8 @@ int main(int argc, char *argv[]) {
 
     keyrox_device_t *dev = keyrox_open();
     if (!dev) {
-        fprintf(stderr, "[-] Red Square Keyrox TKL keyboard (1a2c:2511) not found!\n");
-        fprintf(stderr, "    Ensure keyboard is plugged in and recognized by macOS.\n");
+        fprintf(stderr, "[-] No unique verified Red Square Keyrox TKL target.\n");
+        fprintf(stderr, "    Connect exactly one supported keyboard and check macOS USB access.\n");
         return 1;
     }
 

@@ -44,7 +44,7 @@ test-webkit: gui
 $(TARGET): $(OBJ)
 	$(CC) $(OBJ) $(LDFLAGS) -o $@
 
-$(OBJ): keyrox_proto.h keyrox_hid.h keyrox_keys.h keyrox_reset.h keyrox_parse.h keyrox_transport_internal.h keyrox_recovery.h keyrox_service.h
+$(OBJ): keyrox_proto.h keyrox_hid.h keyrox_keys.h keyrox_reset.h keyrox_parse.h keyrox_transport_internal.h keyrox_recovery.h keyrox_target_policy.h keyrox_service.h
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@

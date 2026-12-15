@@ -3,6 +3,7 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Refuse ambiguous USB/HID targets, associate HID with the selected USB registry entry, and pin recovery to that entry. Suspend automatic recovery when USB topology is unknown or ambiguous.
 - Replace unverified bundled font and keyboard background with system font and CSS; use an explicit bundle resource allowlist.
 - Build and verify a candidate universal DMG in CI without publishing it, including ad-hoc signature integrity, both architectures, resource inventory and content hashes.
 - Exercise the packaged UI in real WebKit with a mock native bridge, including startup, structured callbacks and navigation rejection.

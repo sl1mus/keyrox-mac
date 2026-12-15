@@ -4,6 +4,9 @@
 #include "../keyrox_hid.c"
 #include <assert.h>
 
+/* The transport mock never enumerates real USB devices. */
+int keyrox_usb_target_status(uint64_t *id) { if (id) *id = 0; return KR_TARGET_UNKNOWN; }
+
 static int held, acquired, released, calls, fail_at, deny_lock, corrupt_readback;
 static uint8_t active_effect, parameters[9];
 static keyrox_device_t fake_device;

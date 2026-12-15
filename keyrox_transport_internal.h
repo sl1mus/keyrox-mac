@@ -4,5 +4,6 @@
  * Never call public locking HID operations while this lock is held. */
 int keyrox_transport_acquire(void);
 void keyrox_transport_release(int token);
-int keyrox_probe_locked(void);
+#include <stdint.h>
+int keyrox_probe_locked(uint64_t expected_usb_id);
 #endif

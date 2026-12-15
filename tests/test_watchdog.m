@@ -1,11 +1,12 @@
 #define main keyrox_watchdog_main
-#define keyrox_usb_is_present forbidden_parent_usb_lookup
+#define keyrox_usb_target_status forbidden_parent_usb_lookup
 #include "../daemon/keyrox-watchdog.m"
-#undef keyrox_usb_is_present
+#undef keyrox_usb_target_status
 #undef main
 #include <stdlib.h>
 
-bool forbidden_parent_usb_lookup(void) {
+int forbidden_parent_usb_lookup(uint64_t *id) {
+    (void)id;
     fputs("FAIL: watchdog parent called the blocking USB registry lookup\n", stderr);
     exit(90);
 }
@@ -20,6 +21,8 @@ int main(int argc, char **argv) {
                     return 1;
                 }
                 if (scenario && strcmp(scenario, "absent") == 0) return 2;
+                if (scenario && strcmp(scenario, "ambiguous") == 0) return 3;
+                if (scenario && strcmp(scenario, "unknown") == 0) return 4;
                 if (scenario && strcmp(scenario, "failure") == 0) return 1;
             }
             return 0;
@@ -36,6 +39,15 @@ int main(int argc, char **argv) {
         checkKeyboardHealth();
         if (!gKeyboardConnected) return 3;
         puts("PASS: absence and reconnection are recognized");
+        for (int i = 0; i < 4; ++i) {
+            setenv("KEYROX_TEST_SCENARIO","ambiguous",1);
+            checkKeyboardHealth();
+            if (gKeyboardConnected) return 14;
+            setenv("KEYROX_TEST_SCENARIO","unknown",1);
+            checkKeyboardHealth();
+            if (gKeyboardConnected) return 15;
+        }
+        puts("PASS: ambiguous or unknown target never arms automatic recovery");
 
         setenv("KEYROX_TEST_SCENARIO","failure",1);
         checkKeyboardHealth();

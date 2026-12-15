@@ -7,6 +7,7 @@
 typedef struct {
     IOHIDManagerRef manager;
     IOHIDDeviceRef  device;
+    uint64_t usb_registry_id; /* connection-scoped identity, not a serial number */
 } keyrox_device_t;
 
 /* Lifecycle */

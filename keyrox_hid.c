@@ -1,6 +1,8 @@
 #include "keyrox_hid.h"
 #include "keyrox_transport_internal.h"
 #include "keyrox_keys.h"
+#include "keyrox_reset.h"
+#include <IOKit/IOKitLib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +23,14 @@ static CFMutableDictionaryRef create_matching_dict(uint32_t vid, uint32_t pid, u
     CFNumberRef cf_page = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &usage_page);
     CFNumberRef cf_usage = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &usage);
 
+    if (!cf_vid || !cf_pid || !cf_page || !cf_usage) {
+        if (cf_vid) CFRelease(cf_vid);
+        if (cf_pid) CFRelease(cf_pid);
+        if (cf_page) CFRelease(cf_page);
+        if (cf_usage) CFRelease(cf_usage);
+        CFRelease(dict);
+        return NULL;
+    }
     CFDictionarySetValue(dict, CFSTR(kIOHIDVendorIDKey), cf_vid);
     CFDictionarySetValue(dict, CFSTR(kIOHIDProductIDKey), cf_pid);
     CFDictionarySetValue(dict, CFSTR(kIOHIDPrimaryUsagePageKey), cf_page);
@@ -34,7 +44,35 @@ static CFMutableDictionaryRef create_matching_dict(uint32_t vid, uint32_t pid, u
     return dict;
 }
 
+/* Prove that this HID service descends from the selected USB registry entry.
+ * The initial service is borrowed; each parent returned by IOKit is retained. */
+static bool hid_belongs_to_usb(IOHIDDeviceRef device, uint64_t usb_id) {
+    if (!device || !usb_id) return false;
+    io_registry_entry_t entry = IOHIDDeviceGetService(device);
+    bool owned = false;
+    for (unsigned depth = 0; entry && depth < 32; ++depth) {
+        uint64_t id = 0;
+        if (IORegistryEntryGetRegistryEntryID(entry, &id) == KERN_SUCCESS && id == usb_id) {
+            if (owned) IOObjectRelease(entry);
+            return true;
+        }
+        io_registry_entry_t parent = IO_OBJECT_NULL;
+        kern_return_t rc = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent);
+        if (owned) IOObjectRelease(entry);
+        entry = rc == KERN_SUCCESS ? parent : IO_OBJECT_NULL;
+        owned = entry != IO_OBJECT_NULL;
+    }
+    if (owned) IOObjectRelease(entry);
+    return false;
+}
+
 keyrox_device_t *keyrox_open(void) {
+    uint64_t usb_id = 0;
+    int target = keyrox_usb_target_status(&usb_id);
+    if (!keyrox_target_matches(target, usb_id, usb_id)) {
+        fprintf(stderr, "[-] No unique verified Keyrox USB target (status=%d)\n", target);
+        return NULL;
+    }
     IOHIDManagerRef manager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
     if (!manager) {
         fprintf(stderr, "[-] Failed to create IOHIDManager\n");
@@ -49,10 +87,13 @@ keyrox_device_t *keyrox_open(void) {
     }
     for (size_t i = 0; i < sizeof(s_supported_pids) / sizeof(s_supported_pids[0]); ++i) {
         CFMutableDictionaryRef dict = create_matching_dict(KEYROX_VID, s_supported_pids[i], KEYROX_USAGE_PAGE, KEYROX_USAGE);
-        if (dict) {
-            CFArrayAppendValue(matches, dict);
-            CFRelease(dict);
+        if (!dict) {
+            CFRelease(matches);
+            CFRelease(manager);
+            return NULL;
         }
+        CFArrayAppendValue(matches, dict);
+        CFRelease(dict);
     }
     IOHIDManagerSetDeviceMatchingMultiple(manager, matches);
     CFRelease(matches);
@@ -72,32 +113,14 @@ keyrox_device_t *keyrox_open(void) {
     }
 
     CFIndex count = CFSetGetCount(dev_set);
-    if (count <= 0) {
-        CFRelease(dev_set);
-        IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
-        CFRelease(manager);
-        return NULL;
-    }
-
     IOHIDDeviceRef dev_ref = NULL;
-    const void *values[count];
-    CFSetGetValues(dev_set, values);
-
-    /* Specifically select Vendor Control Interface (UsagePage 0xFF00 / 65280).
-     * Picking values[0] at random could select mouse (usage 1:2) or standard keyboard (usage 1:6),
-     * which reject vendor 64-byte feature reports with 0xe00002d6.
-     */
-    for (CFIndex i = 0; i < count; i++) {
-        IOHIDDeviceRef candidate = (IOHIDDeviceRef)values[i];
-        long page = 0;
-        CFNumberRef np = (CFNumberRef)IOHIDDeviceGetProperty(candidate, CFSTR(kIOHIDPrimaryUsagePageKey));
-        if (np) CFNumberGetValue(np, kCFNumberLongType, &page);
-        if (page == KEYROX_USAGE_PAGE) {
-            dev_ref = candidate;
-            break;
-        }
+    if (count == 1) {
+        const void *value = NULL;
+        CFSetGetValues(dev_set, &value);
+        dev_ref = (IOHIDDeviceRef)value;
     }
-    if (!dev_ref) {
+    if (!dev_ref || !hid_belongs_to_usb(dev_ref, usb_id)) {
+        fprintf(stderr, "[-] HID target ambiguous or not associated with selected USB device\n");
         CFRelease(dev_set);
         IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
         CFRelease(manager);
@@ -116,6 +139,7 @@ keyrox_device_t *keyrox_open(void) {
 
     kdev->manager = manager;
     kdev->device = dev_ref;
+    kdev->usb_registry_id = usb_id;
     return kdev;
 }
 
@@ -160,6 +184,12 @@ static int lock_transport(void) {
 
 static int send_packet_unlocked(keyrox_device_t *dev, const keyrox_packet_t *pkt) {
     if (!dev || !dev->device || !pkt) return -1;
+    uint64_t current = 0;
+    int target = keyrox_usb_target_status(&current);
+    if (!keyrox_target_matches(target, dev->usb_registry_id, current)) {
+        fprintf(stderr, "[-] HID write refused: USB target changed or is not unique\n");
+        return -1;
+    }
     IOReturn ret = IOHIDDeviceSetReport(dev->device,
                                         kIOHIDReportTypeFeature,
                                         0,
@@ -734,9 +764,17 @@ int keyrox_get_status(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *ou
 int keyrox_transport_acquire(void) { return lock_transport(); }
 void keyrox_transport_release(int token) { unlock_transport(token); }
 
-int keyrox_probe_locked(void) {
+int keyrox_probe_locked(uint64_t expected_usb_id) {
+    uint64_t current = 0;
+    int target = keyrox_usb_target_status(&current);
+    if (target == KR_TARGET_ABSENT) return -1;
+    if (!keyrox_target_matches(target, expected_usb_id, current)) return -6;
     keyrox_device_t *dev = keyrox_open();
     if (!dev) return -1;
+    if (dev->usb_registry_id != expected_usb_id) {
+        keyrox_close(dev);
+        return -6;
+    }
     int status = keyrox_get_status_unlocked(dev, NULL, NULL, NULL, NULL, NULL, 0);
     keyrox_close(dev);
     return status;

@@ -10,7 +10,9 @@
 #include <stdio.h>
 #include <unistd.h>
 
-static io_service_t find_keyrox_usb_service(void) {
+static int unique_keyrox_usb_service(io_service_t *out, uint64_t *registry_id) {
+    *out = IO_OBJECT_NULL;
+    *registry_id = 0;
     @autoreleasepool {
         CFMutableDictionaryRef match = [IOUSBHostDevice
             createMatchingDictionaryWithVendorID:@(KEYROX_VID)
@@ -21,24 +23,68 @@ static io_service_t find_keyrox_usb_service(void) {
             deviceProtocol:nil
             speed:nil
             productIDArray:@[@(KEYROX_PID_V2), @(KEYROX_PID_V1)]];
-        return match ? IOServiceGetMatchingService(kIOMainPortDefault, match) : IO_OBJECT_NULL;
+        if (!match) return KR_TARGET_UNKNOWN;
+        io_iterator_t iter = IO_OBJECT_NULL;
+        if (IOServiceGetMatchingServices(kIOMainPortDefault, match, &iter) != KERN_SUCCESS || !iter)
+            return KR_TARGET_UNKNOWN;
+        io_service_t first = IOIteratorNext(iter);
+        io_service_t second = first ? IOIteratorNext(iter) : IO_OBJECT_NULL;
+        int status = keyrox_target_count(second ? 2 : first ? 1 : 0, IOIteratorIsValid(iter));
+        IOObjectRelease(iter);
+        if (second) IOObjectRelease(second);
+        if (status != KR_TARGET_OK) {
+            if (first) IOObjectRelease(first);
+            return status;
+        }
+        if (IORegistryEntryGetRegistryEntryID(first, registry_id) != KERN_SUCCESS || !*registry_id) {
+            IOObjectRelease(first);
+            *registry_id = 0;
+            return KR_TARGET_UNKNOWN;
+        }
+        *out = first;
+        return KR_TARGET_OK;
     }
 }
 
-bool keyrox_usb_is_present(void) {
-    io_service_t service = find_keyrox_usb_service();
-    if (!service) return false;
-    IOObjectRelease(service);
-    return true;
+int keyrox_usb_target_status(uint64_t *registry_id) {
+    uint64_t id = 0;
+    io_service_t service;
+    int status = unique_keyrox_usb_service(&service, &id);
+    if (service) IOObjectRelease(service);
+    if (registry_id) *registry_id = id;
+    return status;
 }
 
-static int keyrox_usb_bus_reset_locked(void) {
+bool keyrox_usb_is_present(void) {
+    return keyrox_usb_target_status(NULL) == KR_TARGET_OK;
+}
+
+typedef struct { uint64_t id; } recovery_context;
+static int prepare_target(void *opaque) {
+    recovery_context *ctx = opaque;
+    int status = keyrox_usb_target_status(&ctx->id);
+    if (status == KR_TARGET_OK) return 0;
+    fprintf(stderr, "[-] Recovery refused: no unique verified USB target (status=%d)\n", status);
+    return status == KR_TARGET_ABSENT ? -1 : KEYROX_RECOVERY_TARGET_CHANGED;
+}
+static int pinned_service(recovery_context *ctx, io_service_t *out) {
+    uint64_t actual = 0;
+    int status = unique_keyrox_usb_service(out, &actual);
+    if (keyrox_target_matches(status, ctx->id, actual)) return 0;
+    if (*out) { IOObjectRelease(*out); *out = IO_OBJECT_NULL; }
+    fprintf(stderr, "[-] Recovery refused: USB target changed or is not unique\n");
+    return status == KR_TARGET_ABSENT ? -1 : KEYROX_RECOVERY_TARGET_CHANGED;
+}
+static int probe_pinned(void *opaque) {
+    recovery_context *ctx = opaque;
+    return keyrox_probe_locked(ctx->id);
+}
+
+static int keyrox_usb_bus_reset_locked(void *opaque) {
     @autoreleasepool {
-        io_service_t service = find_keyrox_usb_service();
-        if (!service) {
-            fprintf(stderr, "[-] Keyrox keyboard (1a2c:2511 / 1a2c:1511) not found on USB bus for reset\n");
-            return -1;
-        }
+        io_service_t service;
+        int target = pinned_service(opaque, &service);
+        if (target != 0) return target;
 
         dispatch_queue_t queue = dispatch_queue_create("io.github.sl1mus.keyrox.usb-reset", DISPATCH_QUEUE_SERIAL);
         NSError *error = nil;
@@ -73,12 +119,10 @@ static int keyrox_usb_bus_reset_locked(void) {
 /* Compatibility USB API can re-enumerate a device when IOUSBHost reset fails. */
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-static int keyrox_usb_reenumerate_locked(void) {
-    io_service_t service = find_keyrox_usb_service();
-    if (!service) {
-        fprintf(stderr, "[-] Keyrox is absent from USB; re-enumeration has no device to target\n");
-        return -1;
-    }
+static int keyrox_usb_reenumerate_locked(void *opaque) {
+    io_service_t service;
+    int target = pinned_service(opaque, &service);
+    if (target != 0) return target;
 
     IOCFPlugInInterface **plugin = NULL;
     SInt32 score = 0;
@@ -114,10 +158,11 @@ static int keyrox_usb_reenumerate_locked(void) {
 }
 #pragma clang diagnostic pop
 
-static int wait_for_keyrox_hid(void) {
+static int wait_for_keyrox_hid(void *opaque) {
     for (int attempt = 0; attempt < 20; ++attempt) {
         usleep(150000);
-        if (keyrox_probe_locked() == 0) return 0;
+        int status = probe_pinned(opaque);
+        if (status == 0 || status == KEYROX_RECOVERY_TARGET_CHANGED) return status;
     }
 
     fprintf(stderr, "[-] USB reset completed, but the Keyrox HID interface did not respond\n");
@@ -125,14 +170,16 @@ static int wait_for_keyrox_hid(void) {
 }
 
 static const keyrox_recovery_ops recovery_ops = {
-    keyrox_transport_acquire, keyrox_transport_release, keyrox_probe_locked,
+    keyrox_transport_acquire, keyrox_transport_release, prepare_target, probe_pinned,
     keyrox_usb_bus_reset_locked, wait_for_keyrox_hid, keyrox_usb_reenumerate_locked
 };
 
 int keyrox_revive(void) {
-    return keyrox_run_recovery(&recovery_ops, false);
+    recovery_context ctx = {0};
+    return keyrox_run_recovery(&recovery_ops, false, &ctx);
 }
 
 int keyrox_revive_if_unhealthy(void) {
-    return keyrox_run_recovery(&recovery_ops, true);
+    recovery_context ctx = {0};
+    return keyrox_run_recovery(&recovery_ops, true, &ctx);
 }
