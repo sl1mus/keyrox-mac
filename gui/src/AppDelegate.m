@@ -1,6 +1,7 @@
 #import "KeyroxValidation.h"
 #import "KeyroxBridgePolicy.h"
 #import "AppDelegate.h"
+#import "KeyroxLifecycle.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <sys/stat.h>
 #include "keyrox_reset.h"
@@ -28,9 +29,10 @@
 
 @interface AppDelegate () {
     keyrox_device_t *_dev;
-    dispatch_queue_t _hidQueue;
+    KRLifecycle *_lifecycle;
+    NSMutableArray *_wakeObservers;
+    NSURLSessionDataTask *_updateTask;
     NSURL *_trustedUIURL;
-    dispatch_queue_t _serviceQueue;
     NSTimer *_pollTimer;
     BOOL _lastConnected;
     NSTimeInterval _lastWakeReset;
@@ -171,8 +173,7 @@
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)aNotification {
-    _hidQueue = dispatch_queue_create("org.redsquare.keyrox.hid", DISPATCH_QUEUE_SERIAL);
-    _serviceQueue = dispatch_queue_create("org.redsquare.keyrox.service", DISPATCH_QUEUE_SERIAL);
+    _lifecycle = [KRLifecycle new];
     _lastConnected = NO;
 
     [self setupMainMenu];
@@ -248,12 +249,27 @@
     return YES;
 }
 
-- (void)applicationWillTerminate:(NSNotification *)notification {
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    if (!_lifecycle) return NSTerminateNow;
+    if (_lifecycle.isClosing) return NSTerminateLater;
+    [_lifecycle beginShutdownWithHIDCleanup:^{
+        keyrox_close(self->_dev);
+        self->_dev = NULL;
+    } completion:^{
+        [sender replyToApplicationShouldTerminate:YES];
+    }];
     [_pollTimer invalidate];
-    if (_dev) {
-        keyrox_close(_dev);
-        _dev = NULL;
-    }
+    _pollTimer = nil;
+    [_updateTask cancel];
+    _updateTask = nil;
+    NSNotificationCenter *center = [[NSWorkspace sharedWorkspace] notificationCenter];
+    for (id token in _wakeObservers) [center removeObserver:token];
+    [_wakeObservers removeAllObjects];
+    [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"keyrox"];
+    self.webView.navigationDelegate = nil;
+    [self.webView stopLoading];
+    if (self.window.attachedSheet) [self.window endSheet:self.window.attachedSheet returnCode:NSModalResponseCancel];
+    return NSTerminateLater;
 }
 
 #pragma mark - WKNavigationDelegate
@@ -326,7 +342,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 }
 
 - (void)checkDeviceStatus {
-    dispatch_async(_hidQueue, ^{
+    [_lifecycle submitHID:^{
         keyrox_device_t *dev = [self ensureDevice];
         if (!dev) {
             if (self->_lastConnected) {
@@ -366,11 +382,11 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
                 [self sendJSEvent:@"onDeviceStatus" data:@{@"connected": @NO}];
             });
         }
-    });
+    }];
 }
 
 - (void)sendJSEvent:(NSString *)eventName data:(NSDictionary *)data {
-    if (!KRTrustedDocument(_trustedUIURL, self.webView.URL, YES)) return;
+    if (_lifecycle.isClosing || !KRTrustedDocument(_trustedUIURL, self.webView.URL, YES)) return;
     [self.webView callAsyncJavaScript:@"const handler = window[eventName]; if (typeof handler === 'function') handler(payload);"
                            arguments:@{@"eventName":eventName, @"payload":data}
                              inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
@@ -379,7 +395,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 #pragma mark - Script Message Handler
 
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
-    if (![message.name isEqualToString:@"keyrox"] || message.webView != self.webView ||
+    if (_lifecycle.isClosing || ![message.name isEqualToString:@"keyrox"] || message.webView != self.webView ||
         !KRTrustedDocument(_trustedUIURL, message.frameInfo.request.URL, message.frameInfo.isMainFrame) ||
         !KRTrustedDocument(_trustedUIURL, self.webView.URL, YES)) return;
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
@@ -466,12 +482,13 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
         NSDictionary *data = dict[@"data"];
         if (![data isKindOfClass:[NSDictionary class]] || ![NSJSONSerialization isValidJSONObject:data]) return;
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_lifecycle.isClosing) return;
             NSSavePanel *savePanel = [NSSavePanel savePanel];
             savePanel.title = @"Экспорт настроек Keyrox";
             savePanel.nameFieldStringValue = @"keyrox_profiles_backup.json";
             savePanel.allowedContentTypes = @[UTTypeJSON];
             [savePanel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
-                if (result == NSModalResponseOK) {
+                if (!self->_lifecycle.isClosing && result == NSModalResponseOK) {
                     NSURL *url = savePanel.URL;
                     if (url) {
                         NSData *jsonData = [NSJSONSerialization dataWithJSONObject:data options:NSJSONWritingPrettyPrinted error:nil];
@@ -485,6 +502,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     }
     if ([action isEqualToString:@"importProfilesFromFile"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_lifecycle.isClosing) return;
             NSOpenPanel *openPanel = [NSOpenPanel openPanel];
             openPanel.title = @"Импорт настроек Keyrox";
             openPanel.allowedContentTypes = @[UTTypeJSON];
@@ -492,7 +510,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
             openPanel.canChooseDirectories = NO;
             openPanel.canChooseFiles = YES;
             [openPanel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
-                if (result == NSModalResponseOK) {
+                if (!self->_lifecycle.isClosing && result == NSModalResponseOK) {
                     NSURL *url = openPanel.URL;
                     if (url) {
                         NSNumber *fileSize = nil;
@@ -523,7 +541,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     }
 
     // All hardware actions dispatched to HID queue
-    dispatch_async(_hidQueue, ^{
+    [_lifecycle submitHID:^{
         keyrox_device_t *dev = [self ensureDevice];
         if (!dev) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -661,13 +679,14 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
             });
         }
         if (![action isEqualToString:@"getStatus"]) [self checkDeviceStatus];
-    });
+    }];
 }
 
 #pragma mark - Menu & App Actions
 
 - (void)showAboutPanel:(id)sender {
     (void)sender;
+    if (_lifecycle.isClosing) return;
     NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
     style.alignment = NSTextAlignmentCenter;
     
@@ -696,6 +715,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 
 - (void)checkForUpdates:(id)sender {
     (void)sender;
+    if (_lifecycle.isClosing || _updateTask) return;
     [self sendJSEvent:@"onToastMessage" data:@{@"message": @"🔍 Проверка обновлений на GitHub..."}];
 
     NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/sl1mus/keyrox-mac/releases/latest"];
@@ -704,8 +724,12 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     [req setValue:@"Keyrox-macOS-App" forHTTPHeaderField:@"User-Agent"];
     [req setTimeoutInterval:6.0];
 
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+    __weak AppDelegate *weakSelf = self;
+    _updateTask = [[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            AppDelegate *owner = weakSelf;
+            if (!owner || owner->_lifecycle.isClosing) return;
+            owner->_updateTask = nil;
             NSString *installed = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
             NSDictionary *json = nil;
             if (!error && [response isKindOfClass:NSHTTPURLResponse.class] &&
@@ -732,11 +756,12 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
                 [[NSWorkspace sharedWorkspace] openURL:KRProjectURL(@"https://github.com/sl1mus/keyrox-mac/releases")];
         });
     }];
-    [task resume];
+    [_updateTask resume];
 }
 
 - (void)openSettingsTab:(id)sender {
     (void)sender;
+    if (_lifecycle.isClosing) return;
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [self.webView evaluateJavaScript:@"document.querySelector('.tab-btn[data-tab=\"settings\"]')?.click();" completionHandler:nil];
@@ -744,6 +769,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 
 - (void)menuReadSettings:(id)sender {
     (void)sender;
+    if (_lifecycle.isClosing) return;
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [self.webView evaluateJavaScript:@"document.getElementById('btn-load-current-profile')?.click();" completionHandler:nil];
@@ -751,6 +777,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 
 - (void)menuSaveProfile:(id)sender {
     (void)sender;
+    if (_lifecycle.isClosing) return;
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [self.webView evaluateJavaScript:@"document.getElementById('btn-save-current-profile')?.click();" completionHandler:nil];
@@ -758,6 +785,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 
 - (void)menuReviveUSB:(id)sender {
     (void)sender;
+    if (_lifecycle.isClosing) return;
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [self.webView evaluateJavaScript:@"document.getElementById('btn-status-revive')?.click();" completionHandler:nil];
@@ -765,40 +793,35 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 
 - (void)openGitHubPage:(id)sender {
     (void)sender;
+    if (_lifecycle.isClosing) return;
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/sl1mus/keyrox-mac"]];
 }
 
 - (void)openGitHubIssues:(id)sender {
     (void)sender;
+    if (_lifecycle.isClosing) return;
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/sl1mus/keyrox-mac/issues"]];
 }
 
 #pragma mark - Automatic Wake Watchdog & Daemon Manager
 
 - (void)setupWakeWatchdog {
-    NSNotificationCenter *wsCenter = [[NSWorkspace sharedWorkspace] notificationCenter];
-
-    [wsCenter addObserverForName:NSWorkspaceScreensDidWakeNotification
-                          object:nil
-                           queue:[NSOperationQueue mainQueue]
-                      usingBlock:^(NSNotification *note) {
-        (void)note;
-        NSLog(@"[Keyrox Watchdog] Display woke up (NSWorkspaceScreensDidWakeNotification)!");
-        [self reviveDeviceOnWake:YES];
-    }];
-
-    [wsCenter addObserverForName:NSWorkspaceDidWakeNotification
-                          object:nil
-                           queue:[NSOperationQueue mainQueue]
-                      usingBlock:^(NSNotification *note) {
-        (void)note;
-        NSLog(@"[Keyrox Watchdog] System woke up (NSWorkspaceDidWakeNotification)!");
-        [self reviveDeviceOnWake:YES];
-    }];
+    if (_lifecycle.isClosing || _wakeObservers) return;
+    _wakeObservers = [NSMutableArray array];
+    NSNotificationCenter *center = [[NSWorkspace sharedWorkspace] notificationCenter];
+    __weak AppDelegate *weakSelf = self;
+    for (NSNotificationName name in @[NSWorkspaceScreensDidWakeNotification, NSWorkspaceDidWakeNotification]) {
+        id token = [center addObserverForName:name object:nil queue:[NSOperationQueue mainQueue]
+                                   usingBlock:^(NSNotification *note) {
+            (void)note;
+            [weakSelf reviveDeviceOnWake:YES];
+        }];
+        [_wakeObservers addObject:token];
+    }
 }
 
 - (void)reviveDeviceOnWake:(BOOL)automatic {
-    dispatch_async(_hidQueue, ^{
+    [_lifecycle submitHID:^{
         NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
         if (automatic && self->_lastWakeReset > 0 && now - self->_lastWakeReset < 5) return;
         self->_lastWakeReset = now;
@@ -812,20 +835,20 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
                 @"Восстановление не подтверждено; устройство или транспорт недоступны";
             [self sendJSEvent:@"onToastMessage" data:@{@"message": message}];
         });
-    });
+    }];
 }
 
 - (void)checkWatchdogStatus {
-    dispatch_async(_serviceQueue, ^{
+    [_lifecycle submitService:^{
         NSDictionary *status = keyrox_service_status();
         dispatch_async(dispatch_get_main_queue(), ^{
             [self sendJSEvent:@"onWatchdogStatus" data:status];
         });
-    });
+    }];
 }
 
 - (void)installWatchdogDaemon {
-    dispatch_async(_serviceQueue, ^{
+    [_lifecycle submitService:^{
         NSString *binary = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Contents/MacOS/keyrox-watchdog"];
         int result = keyrox_service_install(binary.fileSystemRepresentation);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -834,18 +857,18 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
                 @"Установка не подтверждена; проверьте состояние службы"}];
             [self checkWatchdogStatus];
         });
-    });
+    }];
 }
 
 - (void)uninstallWatchdogDaemon {
-    dispatch_async(_serviceQueue, ^{
+    [_lifecycle submitService:^{
         int result = keyrox_service_uninstall();
         dispatch_async(dispatch_get_main_queue(), ^{
             [self sendJSEvent:@"onToastMessage" data:@{@"message": result == 0 ?
                 @"Watchdog удалён из автозагрузки" : @"Удаление не подтверждено; проверьте состояние службы"}];
             [self checkWatchdogStatus];
         });
-    });
+    }];
 }
 
 @end

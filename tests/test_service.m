@@ -1,5 +1,13 @@
 #import "../keyrox_service.m"
 #include <assert.h>
+#include <sys/resource.h>
+
+/* Low-number descriptor census; warm Foundation before establishing baseline. */
+static unsigned count_open_fds(void) {
+    unsigned n=0;
+    for(int fd=0;fd<1024;fd++) if(fcntl(fd,F_GETFD)!=-1) ++n;
+    return n;
+}
 
 int main(void) {
     @autoreleasepool {
@@ -12,6 +20,20 @@ int main(void) {
         assert(KRRunTask(@"/bin/sleep", @[@"5"], 0.1, NULL) == -1);
         assert(NSProcessInfo.processInfo.systemUptime - start < 2);
         puts("PASS: direct subprocess argument preservation, nonzero exit and bounded timeout");
+        for(int i=0;i<5;i++) @autoreleasepool {
+            assert(KRRunTask(@"/usr/bin/true", @[], 3, NULL)==0);
+        }
+        unsigned fd_before=count_open_fds();
+        for(int i=0;i<100;i++) @autoreleasepool {
+            NSString *captured=nil;
+            assert(KRRunTask(@"/usr/bin/printf", @[@"%s",literal], 3, &captured)==0);
+            assert([captured isEqual:literal]);
+            assert(KRRunTask(@"/usr/bin/false", @[], 3, NULL)!=0);
+        }
+        unsigned fd_after=count_open_fds();
+        printf("SERVICE_FD_STRESS before=%u after=%u launches=200\n",fd_before,fd_after);
+        assert(fd_after<=fd_before);
+        puts("PASS: no net increase in low-number descriptors after 200 service subprocesses");
         NSString *home = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Keyrox test & '%@", NSUUID.UUID.UUIDString]];
         assert(KRDirectory(home));
         NSString *source = [home stringByAppendingPathComponent:@"source"];
