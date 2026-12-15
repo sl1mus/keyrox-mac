@@ -34,6 +34,9 @@ jobs:
         run: |
           make test
 
+      - name: Native IV&V sanitizer and resource stress
+        run: bash scripts/run_native_ivv.sh
+
       - name: Build Universal Binaries (arm64 + x86_64)
         run: |
           make universal
