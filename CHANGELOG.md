@@ -3,6 +3,9 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Serialize USB reset/re-enumeration with HID transactions; automatic recovery rechecks health under the lock before resetting, and busy transport does not trigger a reset.
+- Move Watchdog USB checks and brightness synchronization to a serial work queue, coalesce pending checks, and handle termination on dispatch signal sources.
+- Hold the system idle-sleep assertion only while the last health check confirms a responding keyboard.
 - Retry dimming after a failed write or readback; preserve the saved brightness for wake restoration. Add failure-injection tests.
 - Validate CLI and native bridge numeric inputs before narrowing, reject malformed RGB values, and propagate reset/remap failures.
 - Defer reset/remap UI changes until native transport acceptance; distinguish command submission from verified persistent state.

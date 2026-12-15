@@ -1,4 +1,5 @@
 #include "keyrox_hid.h"
+#include "keyrox_transport_internal.h"
 #include "keyrox_keys.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -710,4 +711,15 @@ int keyrox_get_status(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *ou
     int result = keyrox_get_status_unlocked(dev, out_mode, out_bright, out_speed, out_profile, fw_version, fw_ver_len);
     unlock_transport(fd);
     return result;
+}
+
+int keyrox_transport_acquire(void) { return lock_transport(); }
+void keyrox_transport_release(int token) { unlock_transport(token); }
+
+int keyrox_probe_locked(void) {
+    keyrox_device_t *dev = keyrox_open();
+    if (!dev) return -1;
+    int status = keyrox_get_status_unlocked(dev, NULL, NULL, NULL, NULL, NULL, 0);
+    keyrox_close(dev);
+    return status;
 }

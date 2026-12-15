@@ -815,20 +815,11 @@
         keyrox_close(self->_dev);
         self->_dev = NULL;
 
-        if (automatic) {
-            keyrox_device_t *probe = keyrox_open();
-            int healthy = keyrox_get_status(probe, NULL, NULL, NULL, NULL, NULL, 0);
-            keyrox_close(probe);
-            if (healthy == 0) {
-                [self checkDeviceStatus];
-                return;
-            }
-        }
-        int result = keyrox_revive();
+        int result = automatic ? keyrox_revive_if_unhealthy() : keyrox_revive();
         [self checkDeviceStatus];
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSString *message = result == 0 ? @"Клавиатура отвечает после USB-сброса" :
-                @"Клавиатура не ответила после попытки USB-сброса";
+            NSString *message = result == 0 ? (automatic ? @"Клавиатура отвечает" : @"Клавиатура отвечает после USB-сброса") :
+                @"Восстановление не подтверждено; устройство или транспорт недоступны";
             [self sendJSEvent:@"onToastMessage" data:@{@"message": message}];
         });
     });

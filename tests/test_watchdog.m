@@ -57,6 +57,29 @@ int main(int argc, char **argv) {
         syncDisplayBrightness();
         if (!gBrightnessSynchronized || gDisplayIsSleeping) return 9;
         puts("PASS: rapid screen transitions settle before brightness is applied");
+
+        /* Exercise actual scheduling, not a separate simulation. The child blocks for
+         * five seconds, but scheduling must return without waiting for it. */
+        gWorkQueue = dispatch_queue_create("io.github.sl1mus.keyrox.watchdog.test", DISPATCH_QUEUE_SERIAL);
+        setenv("KEYROX_TEST_SCENARIO", "hang", 1);
+        started = NSProcessInfo.processInfo.systemUptime;
+        requestHealthCheck();
+        if (!gHealthPending || NSProcessInfo.processInfo.systemUptime - started > 0.5) return 10;
+        for (int i = 0; i < 50; ++i) requestHealthCheck();
+        if (!gHealthAgain) return 11;
+        __block BOOL mainResponsive = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{ mainResponsive = YES; });
+        NSTimeInterval limit = NSProcessInfo.processInfo.systemUptime + 1;
+        while (!mainResponsive && NSProcessInfo.processInfo.systemUptime < limit)
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+        if (!mainResponsive) return 12;
+        /* Stop scheduling further work while the first child completes. */
+        gStopping = YES;
+        limit = NSProcessInfo.processInfo.systemUptime + 6;
+        while (gHealthPending && NSProcessInfo.processInfo.systemUptime < limit)
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, true);
+        if (gHealthPending || gHealthAgain) return 13;
+        puts("PASS: stalled worker does not block main queue; repeated requests coalesce");
         return 0;
     }
 }

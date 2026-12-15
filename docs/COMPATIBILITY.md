@@ -15,7 +15,7 @@ This matrix separates build evidence from physical device evidence. It is not a 
 - USB recovery cannot address a device absent from the USB bus. The underlying cause of complete USB disappearance remains unresolved.
 - Effect brightness does not necessarily reflect the hardware Fn + Esc LED toggle.
 - Custom Matrix dimming relies on the most recent frame applied by the current application version.
-- Watchdog background protection may prevent automatic system sleep.
+- Watchdog background protection prevents automatic idle system sleep while the last health check confirms a responding keyboard; the assertion is released on a failed or absent-device check.
 - Successful compilation and mocked unit tests do not establish physical-device reliability.
 
 ## Safe validation checklist
@@ -27,3 +27,5 @@ This matrix separates build evidence from physical device evidence. It is not a 
 5. Check Watchdog installation, operation and removal, including failure reporting and sleep behavior.
 6. Only test recovery on authorized, non-critical equipment; do not intentionally send undocumented HID commands.
 7. Report pass, fail or not run separately for each case. Avoid claiming support for untested hardware.
+
+- Recovery arbitration covers updated GUI, CLI and Watchdog processes under the same user account. Older binaries, other users and external tools do not participate in this lock; multiple matching keyboards are still unverified.
