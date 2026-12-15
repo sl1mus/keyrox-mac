@@ -1,5 +1,6 @@
 #import "../gui/src/KeyroxValidation.h"
 #include <assert.h>
+#include <stdio.h>
 #include <math.h>
 int main(void) {
     @autoreleasepool {

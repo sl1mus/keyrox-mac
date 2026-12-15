@@ -40,6 +40,7 @@ $(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.g
 	@cp -R assets/* $(RESOURCES_DIR)/ui/assets/
 	@echo "===> Signing Bundle (ad-hoc)..."
 	@codesign --force --deep --sign - $(APP_BUNDLE)
+	@touch $(APP_BUNDLE)
 	@echo "===> Successfully built $(APP_BUNDLE)!"
 
 package: universal

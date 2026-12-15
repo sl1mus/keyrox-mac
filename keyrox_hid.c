@@ -370,6 +370,10 @@ int keyrox_save_settings(keyrox_device_t *dev) {
     return keyrox_send_packet(dev, &pkt);
 }
 
+#ifdef KEYROX_TEST_TRANSPORT
+static int save_backlight_data(CFStringRef key, CFDataRef data);
+static CFDataRef copy_backlight_data(CFStringRef key);
+#else
 static const CFStringRef backlight_domain = CFSTR("io.github.sl1mus.keyrox.backlight");
 
 static int save_backlight_data(CFStringRef key, CFDataRef data) {
@@ -387,6 +391,8 @@ static CFDataRef copy_backlight_data(CFStringRef key) {
     return (CFDataRef)value;
 }
 
+#endif
+
 /* Called under the transport lock so the saved state matches the dimmed frame. */
 static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping) {
     const CFStringRef state_key = CFSTR("DisplaySleepState");
@@ -394,68 +400,70 @@ static int sync_display_brightness_unlocked(keyrox_device_t *dev, bool sleeping)
     if (read_packet_unlocked(dev, KEYROX_CMD_EFFECT, 0, 0, &effect, 1) != 0 ||
         keyrox_mode_from_wire(effect) < 0) return -1;
 
-    CFDataRef state = copy_backlight_data(state_key);
-    if (sleeping && state) {
-        CFRelease(state);
-        return 0;
-    }
-    if (!sleeping && !state) return 0;
-
     bool custom = keyrox_mode_from_wire(effect) == KEYROX_MODE_CUSTOM;
     size_t payload_size = custom ? sizeof(keyrox_packet_t) : MODE_PARAM_SIZE;
     uint8_t saved[1 + sizeof(keyrox_packet_t)] = {effect};
     keyrox_packet_t packet;
+    CFDataRef state = copy_backlight_data(state_key);
+    bool have_saved = false;
+    if (state) {
+        have_saved = CFDataGetLength(state) == (CFIndex)(1 + payload_size) &&
+                     CFDataGetBytePtr(state)[0] == effect;
+        if (have_saved) memcpy(saved, CFDataGetBytePtr(state), 1 + payload_size);
+        CFRelease(state);
+        if (!have_saved && save_backlight_data(state_key, NULL) != 0) return -1;
+    }
+    if (!sleeping && !have_saved) return 0;
 
-    if (sleeping) {
-        if (custom) {
-            CFDataRef matrix = copy_backlight_data(CFSTR("LastMatrixFrame"));
-            if (!matrix || CFDataGetLength(matrix) != sizeof(packet)) {
-                if (matrix) CFRelease(matrix);
-                return -1;
+    if (custom) {
+        CFDataRef matrix = copy_backlight_data(CFSTR("LastMatrixFrame"));
+        if (!matrix || CFDataGetLength(matrix) != sizeof(packet)) {
+            if (matrix) CFRelease(matrix);
+            return sleeping ? -1 : save_backlight_data(state_key, NULL);
+        }
+        memcpy(&packet, CFDataGetBytePtr(matrix), sizeof(packet));
+        CFRelease(matrix);
+        if (packet.cmd != KEYROX_CMD_REMAP || packet.len != KEYROX_MATRIX_FRAME_LENGTH ||
+            packet.offset != 0 || packet.subcmd != 0) return -1;
+
+        bool same_frame = have_saved && memcmp(&packet, saved + 1, sizeof(packet)) == 0;
+        if (!sleeping && !same_frame) return save_backlight_data(state_key, NULL);
+        if (sleeping) {
+            /* The saved frame is intent, not proof of a successful USB write.
+             * Re-send the idempotent dimmed frame on retry; never overwrite a newer frame. */
+            if (!same_frame) {
+                memcpy(saved + 1, &packet, sizeof(packet));
+                state = CFDataCreate(kCFAllocatorDefault, saved, 1 + payload_size);
+                if (!state) return -1;
+                int persisted = save_backlight_data(state_key, state);
+                CFRelease(state);
+                if (persisted != 0) return -1;
             }
-            memcpy(&packet, CFDataGetBytePtr(matrix), sizeof(packet));
-            CFRelease(matrix);
-            if (packet.cmd != KEYROX_CMD_REMAP || packet.len != KEYROX_MATRIX_FRAME_LENGTH) return -1;
-            memcpy(saved + 1, &packet, sizeof(packet));
             for (size_t i = 3; i < KEYROX_MATRIX_FRAME_LENGTH; i += 4) {
                 if (packet.data[i] > 32) packet.data[i] = 32;
             }
-        } else {
-            uint8_t params[MODE_PARAM_SIZE];
-            if (read_packet_unlocked(dev, KEYROX_CMD_CUSTOM_LED, effect, 0, params, sizeof(params)) != 0) return -1;
-            if (params[MODE_BRIGHTNESS] <= 32) return 0;
-            memcpy(saved + 1, params, sizeof(params));
-            params[MODE_BRIGHTNESS] = 32;
-            keyrox_packet_init(&packet, KEYROX_CMD_CUSTOM_LED, effect, 0, params, sizeof(params));
         }
-        state = CFDataCreate(kCFAllocatorDefault, saved, 1 + payload_size);
-        if (!state) return -1;
-        int persisted = save_backlight_data(state_key, state);
-        CFRelease(state);
-        if (persisted != 0) return -1;
     } else {
-        CFIndex length = CFDataGetLength(state);
-        if (length != (CFIndex)(1 + payload_size) || CFDataGetBytePtr(state)[0] != effect) {
-            CFRelease(state);
-            return save_backlight_data(state_key, NULL);
-        }
-        memcpy(saved, CFDataGetBytePtr(state), (size_t)length);
-        CFRelease(state);
-        if (custom) {
-            CFDataRef current = copy_backlight_data(CFSTR("LastMatrixFrame"));
-            bool changed = !current || CFDataGetLength(current) != sizeof(packet) ||
-                memcmp(CFDataGetBytePtr(current), saved + 1, sizeof(packet)) != 0;
-            if (current) CFRelease(current);
-            if (changed) return save_backlight_data(state_key, NULL);
-            memcpy(&packet, saved + 1, sizeof(packet));
+        uint8_t params[MODE_PARAM_SIZE];
+        if (read_packet_unlocked(dev, KEYROX_CMD_CUSTOM_LED, effect, 0, params, sizeof(params)) != 0) return -1;
+        if (sleeping) {
+            if (params[MODE_BRIGHTNESS] <= 32) return 0;
+            /* Preserve the original value across a failed write or failed verification. */
+            if (!have_saved) {
+                memcpy(saved + 1, params, sizeof(params));
+                state = CFDataCreate(kCFAllocatorDefault, saved, 1 + payload_size);
+                if (!state) return -1;
+                int persisted = save_backlight_data(state_key, state);
+                CFRelease(state);
+                if (persisted != 0) return -1;
+            }
+            params[MODE_BRIGHTNESS] = 32;
         } else {
-            uint8_t params[MODE_PARAM_SIZE];
-            if (read_packet_unlocked(dev, KEYROX_CMD_CUSTOM_LED, effect, 0, params, sizeof(params)) != 0) return -1;
             /* Keep changes made to the effect while the screen was asleep. */
             if (params[MODE_BRIGHTNESS] != 32) return save_backlight_data(state_key, NULL);
             params[MODE_BRIGHTNESS] = saved[1 + MODE_BRIGHTNESS];
-            keyrox_packet_init(&packet, KEYROX_CMD_CUSTOM_LED, effect, 0, params, sizeof(params));
         }
+        keyrox_packet_init(&packet, KEYROX_CMD_CUSTOM_LED, effect, 0, params, sizeof(params));
     }
 
     if (send_packet_unlocked(dev, &packet) != 0) return -1;

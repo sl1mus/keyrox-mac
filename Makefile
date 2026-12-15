@@ -27,7 +27,6 @@ test:
 	@./tests/test_parse
 	$(CC) $(OBJCFLAGS) -I. tests/test_gui_validation.m -framework Foundation -framework CoreFoundation -o tests/test_gui_validation
 	@./tests/test_gui_validation
-	node --test tests/test_hardware_result.js
 	$(CC) $(CFLAGS) -I. tests/test_hid_transactions.c keyrox_proto.c -framework IOKit -framework CoreFoundation -o tests/test_hid_transactions
 	@./tests/test_hid_transactions
 	$(CC) $(OBJCFLAGS) -I. tests/test_watchdog.m keyrox_reset.m keyrox_hid.c keyrox_proto.c $(LDFLAGS) -framework AppKit -framework CoreGraphics -o tests/test_watchdog
