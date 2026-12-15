@@ -67,11 +67,11 @@ static void releasePowerAssertions(void) {
     }
 }
 
-static int reviveKeyboard(const char *reason) {
-    logMessage("USB reset requested (%s)", reason);
-    int result = keyrox_revive();
+static int reviveKeyboard(const char *reason, BOOL automatic) {
+    logMessage("USB recovery requested (%s)", reason);
+    int result = automatic ? keyrox_revive_if_unhealthy() : keyrox_revive();
     if (result == 0) {
-        logMessage("Keyrox HID responded after USB reset");
+        logMessage("Keyrox HID is responding");
     } else {
         logMessage("Keyrox recovery failed (result %d)", result);
     }
@@ -166,7 +166,7 @@ static void checkKeyboardHealth(void) {
         logMessage("HID heartbeat failed (%u consecutive failures)", consecutiveFailures);
         if (consecutiveFailures >= 3 && now - lastRecovery >= 30) {
             lastRecovery = now;
-            int recovered = runWorker(@"--revive", 8);
+            int recovered = runWorker(@"--recover-if-unhealthy", 8);
             logMessage("Automatic recovery finished (result %d)", recovered);
             if (recovered == 0) {
                 consecutiveFailures = 0;
@@ -249,8 +249,11 @@ int main(int argc, const char *argv[]) {
             keyrox_close(dev);
             return result == 0 ? 0 : 1;
         }
+        if (argc > 1 && strcmp(argv[1], "--recover-if-unhealthy") == 0) {
+            return reviveKeyboard("automatic trigger", YES) == 0 ? 0 : 1;
+        }
         if (argc > 1 && (strcmp(argv[1], "--revive") == 0 || strcmp(argv[1], "-r") == 0)) {
-            return reviveKeyboard("CLI manual trigger") == 0 ? 0 : 1;
+            return reviveKeyboard("CLI manual trigger", NO) == 0 ? 0 : 1;
         }
 
         // Initialize NSApplication for Cocoa/WindowServer event delivery

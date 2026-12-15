@@ -26,3 +26,5 @@ profiles.json
 /tests/test_hid_transactions
 /tests/test_parse
 /tests/test_gui_validation
+
+/tests/test_recovery

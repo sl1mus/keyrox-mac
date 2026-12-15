@@ -7,17 +7,13 @@
 extern "C" {
 #endif
 
-/*
- * Request a reset of the matching Keyrox USB device.
- * Returns 0 if macOS accepted the reset, -1 for an absent device,
- * -2 for client creation failure, or -3 if the reset failed.
- */
-int keyrox_usb_bus_reset(void);
-int keyrox_usb_reenumerate(void);
 bool keyrox_usb_is_present(void);
 
-/* Reset, fall back to USB re-enumeration, and wait for HID. Returns -4 for no HID response. */
+/* Reset, fall back to USB re-enumeration, and wait for HID under the common
+ * transport lock. -4: no HID response; -5: transport unavailable/busy. */
 int keyrox_revive(void);
+/* Automatic recovery: recheck HID under the same lock and skip reset if healthy. */
+int keyrox_revive_if_unhealthy(void);
 
 #ifdef __cplusplus
 }

@@ -5,6 +5,8 @@
 #import <IOUSBHost/IOUSBHost.h>
 #include "keyrox_reset.h"
 #include "keyrox_hid.h"
+#include "keyrox_transport_internal.h"
+#include "keyrox_recovery.h"
 #include <stdio.h>
 #include <unistd.h>
 
@@ -30,7 +32,7 @@ bool keyrox_usb_is_present(void) {
     return true;
 }
 
-int keyrox_usb_bus_reset(void) {
+static int keyrox_usb_bus_reset_locked(void) {
     @autoreleasepool {
         io_service_t service = find_keyrox_usb_service();
         if (!service) {
@@ -71,7 +73,7 @@ int keyrox_usb_bus_reset(void) {
 /* Compatibility USB API can re-enumerate a device when IOUSBHost reset fails. */
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-int keyrox_usb_reenumerate(void) {
+static int keyrox_usb_reenumerate_locked(void) {
     io_service_t service = find_keyrox_usb_service();
     if (!service) {
         fprintf(stderr, "[-] Keyrox is absent from USB; re-enumeration has no device to target\n");
@@ -115,23 +117,22 @@ int keyrox_usb_reenumerate(void) {
 static int wait_for_keyrox_hid(void) {
     for (int attempt = 0; attempt < 20; ++attempt) {
         usleep(150000);
-        keyrox_device_t *dev = keyrox_open();
-        if (!dev) continue;
-        int status = keyrox_get_status(dev, NULL, NULL, NULL, NULL, NULL, 0);
-        keyrox_close(dev);
-        if (status == 0) return 0;
+        if (keyrox_probe_locked() == 0) return 0;
     }
 
     fprintf(stderr, "[-] USB reset completed, but the Keyrox HID interface did not respond\n");
     return -4;
 }
 
-int keyrox_revive(void) {
-    int result = keyrox_usb_bus_reset();
-    if (result == 0 && wait_for_keyrox_hid() == 0) return 0;
-    if (result == -1) return result;
+static const keyrox_recovery_ops recovery_ops = {
+    keyrox_transport_acquire, keyrox_transport_release, keyrox_probe_locked,
+    keyrox_usb_bus_reset_locked, wait_for_keyrox_hid, keyrox_usb_reenumerate_locked
+};
 
-    fprintf(stderr, "[*] Trying Keyrox USB re-enumeration after reset did not restore HID\n");
-    result = keyrox_usb_reenumerate();
-    return result == 0 ? wait_for_keyrox_hid() : result;
+int keyrox_revive(void) {
+    return keyrox_run_recovery(&recovery_ops, false);
+}
+
+int keyrox_revive_if_unhealthy(void) {
+    return keyrox_run_recovery(&recovery_ops, true);
 }
