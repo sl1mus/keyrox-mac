@@ -22,3 +22,7 @@ profiles.json
 .idea/
 .vscode/
 /tests/test_watchdog
+
+/tests/test_hid_transactions
+/tests/test_parse
+/tests/test_gui_validation

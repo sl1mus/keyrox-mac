@@ -3,6 +3,8 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Validate CLI and native bridge numeric inputs before narrowing, reject malformed RGB values, and propagate reset/remap failures.
+- Defer reset/remap UI changes until native transport acceptance; distinguish command submission from verified persistent state.
 - Serialize compound HID operations across their full read/modify/write/verify sequence; add mock transport tests.
 - Reject unsupported per-key writes and out-of-range remap indices; track build dependencies.
 - Render imported remapping labels as text and add a regression test.
