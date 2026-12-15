@@ -134,6 +134,11 @@ void keyrox_close(keyrox_device_t *dev) {
 }
 
 /* Keep SetReport/GetReport pairs indivisible across GUI, CLI and watchdog. */
+#ifdef KEYROX_TEST_TRANSPORT
+static int lock_transport(void);
+static void unlock_transport(int fd);
+static int send_packet_unlocked(keyrox_device_t *dev, const keyrox_packet_t *pkt);
+#else
 static int lock_transport(void) {
     char path[128];
     snprintf(path, sizeof(path), "/tmp/keyrox-hid-%u.lock", (unsigned)getuid());
@@ -167,14 +172,20 @@ static int send_packet_unlocked(keyrox_device_t *dev, const keyrox_packet_t *pkt
     return 0;
 }
 
+static void unlock_transport(int fd) { close(fd); }
+#endif
+
 int keyrox_send_packet(keyrox_device_t *dev, const keyrox_packet_t *pkt) {
     int fd = lock_transport();
     if (fd < 0) return -1;
     int result = send_packet_unlocked(dev, pkt);
-    close(fd);
+    unlock_transport(fd);
     return result;
 }
 
+#ifdef KEYROX_TEST_TRANSPORT
+static int read_packet_unlocked(keyrox_device_t *dev, uint8_t cmd, uint8_t subcmd, uint32_t offset, void *out_buf, uint16_t req_len);
+#else
 static int read_packet_unlocked(keyrox_device_t *dev, uint8_t cmd, uint8_t subcmd, uint32_t offset, void *out_buf, uint16_t req_len) {
     if (!dev || !dev->device || req_len > KEYROX_PAYLOAD_MAX) return -1;
 
@@ -220,23 +231,36 @@ static int read_packet_unlocked(keyrox_device_t *dev, uint8_t cmd, uint8_t subcm
     return 0;
 }
 
+#endif
 int keyrox_read_packet(keyrox_device_t *dev, uint8_t cmd, uint8_t subcmd, uint32_t offset, void *out_buf, uint16_t req_len) {
     int fd = lock_transport();
     if (fd < 0) return -1;
     int result = read_packet_unlocked(dev, cmd, subcmd, offset, out_buf, req_len);
-    close(fd);
+    unlock_transport(fd);
     return result;
 }
 
+/* Compound operations hold one lock across all request, modify and verify steps. */
+static int keyrox_set_mode_unlocked(keyrox_device_t *dev, keyrox_mode_t mode, keyrox_direction_t dir);
+static int keyrox_set_brightness_unlocked(keyrox_device_t *dev, uint8_t level);
+static int keyrox_set_speed_unlocked(keyrox_device_t *dev, uint8_t speed);
+static int keyrox_set_direction_unlocked(keyrox_device_t *dev, keyrox_direction_t dir);
+static int keyrox_set_profile_unlocked(keyrox_device_t *dev, uint8_t profile);
+static int keyrox_stream_matrix_unlocked(keyrox_device_t *dev, const keyrox_color_t *colors, size_t count);
+static int keyrox_set_mode_colors_unlocked(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t fg_r, uint8_t fg_g, uint8_t fg_b, uint8_t bg_r, uint8_t bg_g, uint8_t bg_b);
+static int keyrox_set_color_unlocked(keyrox_device_t *dev, uint8_t r, uint8_t g, uint8_t b);
+static int keyrox_restore_default_modes_unlocked(keyrox_device_t *dev);
+static int keyrox_get_status_unlocked(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *out_bright, uint8_t *out_speed, uint8_t *out_profile, char *fw_version, size_t fw_ver_len);
+
 static int read_effect(keyrox_device_t *dev, uint8_t *effect) {
-    if (keyrox_read_packet(dev, KEYROX_CMD_EFFECT, 0, 0, effect, 1) != 0) return -1;
+    if (read_packet_unlocked(dev, KEYROX_CMD_EFFECT, 0, 0, effect, 1) != 0) return -1;
     return keyrox_mode_from_wire(*effect) < 0 ? -1 : 0;
 }
 
 static int select_effect(keyrox_device_t *dev, uint8_t effect) {
     keyrox_packet_t pkt;
     keyrox_packet_init(&pkt, KEYROX_CMD_EFFECT, 0, 0, &effect, 1);
-    if (keyrox_send_packet(dev, &pkt) != 0) return -1;
+    if (send_packet_unlocked(dev, &pkt) != 0) return -1;
     uint8_t active;
     return read_effect(dev, &active) == 0 && active == effect ? 0 : -1;
 }
@@ -244,29 +268,29 @@ static int select_effect(keyrox_device_t *dev, uint8_t effect) {
 enum { MODE_BRIGHTNESS = 0, MODE_FLAGS = 1, MODE_SPEED = 2, MODE_COLORS = 3, MODE_PARAM_SIZE = 9 };
 
 static int read_mode_params(keyrox_device_t *dev, uint8_t effect, uint8_t params[MODE_PARAM_SIZE]) {
-    return keyrox_read_packet(dev, KEYROX_CMD_CUSTOM_LED, effect, 0, params, MODE_PARAM_SIZE);
+    return read_packet_unlocked(dev, KEYROX_CMD_CUSTOM_LED, effect, 0, params, MODE_PARAM_SIZE);
 }
 
 static int write_mode_params(keyrox_device_t *dev, uint8_t effect, const uint8_t params[MODE_PARAM_SIZE]) {
     keyrox_packet_t pkt;
     keyrox_packet_init(&pkt, KEYROX_CMD_CUSTOM_LED, effect, 0, params, MODE_PARAM_SIZE);
-    if (keyrox_send_packet(dev, &pkt) != 0) return -1;
+    if (send_packet_unlocked(dev, &pkt) != 0) return -1;
 
     uint8_t actual[MODE_PARAM_SIZE];
     if (read_mode_params(dev, effect, actual) != 0) return -1;
     return memcmp(actual, params, sizeof(actual)) == 0 ? 0 : -1;
 }
 
-int keyrox_set_mode(keyrox_device_t *dev, keyrox_mode_t mode, keyrox_direction_t dir) {
+static int keyrox_set_mode_unlocked(keyrox_device_t *dev, keyrox_mode_t mode, keyrox_direction_t dir) {
     (void)dir;
-    if (mode == KEYROX_MODE_OFF) return keyrox_set_brightness(dev, 0);
+    if (mode == KEYROX_MODE_OFF) return keyrox_set_brightness_unlocked(dev, 0);
 
     int effect = keyrox_mode_to_wire(mode);
     if (effect < 0) return -1;
     return select_effect(dev, (uint8_t)effect);
 }
 
-int keyrox_set_brightness(keyrox_device_t *dev, uint8_t level) {
+static int keyrox_set_brightness_unlocked(keyrox_device_t *dev, uint8_t level) {
     static const uint8_t levels[] = {0, 32, 64, 96, 127};
     if (level > 4) return -1;
     uint8_t effect, params[MODE_PARAM_SIZE];
@@ -277,7 +301,7 @@ int keyrox_set_brightness(keyrox_device_t *dev, uint8_t level) {
     return write_mode_params(dev, effect, params);
 }
 
-int keyrox_set_speed(keyrox_device_t *dev, uint8_t speed) {
+static int keyrox_set_speed_unlocked(keyrox_device_t *dev, uint8_t speed) {
     if (speed > 4) return -1;
     uint8_t effect, params[MODE_PARAM_SIZE];
     if (read_effect(dev, &effect) != 0 || keyrox_mode_from_wire(effect) == KEYROX_MODE_CUSTOM ||
@@ -287,7 +311,7 @@ int keyrox_set_speed(keyrox_device_t *dev, uint8_t speed) {
     return write_mode_params(dev, effect, params);
 }
 
-int keyrox_set_direction(keyrox_device_t *dev, keyrox_direction_t dir) {
+static int keyrox_set_direction_unlocked(keyrox_device_t *dev, keyrox_direction_t dir) {
     static const uint8_t wave_directions[] = {0x10, 0x00, 0x20, 0x30};
     uint8_t effect, params[MODE_PARAM_SIZE];
     if ((unsigned)dir >= sizeof(wave_directions) || read_effect(dev, &effect) != 0) return -1;
@@ -311,13 +335,13 @@ int keyrox_set_direction(keyrox_device_t *dev, keyrox_direction_t dir) {
     return write_mode_params(dev, effect, params);
 }
 
-int keyrox_set_profile(keyrox_device_t *dev, uint8_t profile) {
+static int keyrox_set_profile_unlocked(keyrox_device_t *dev, uint8_t profile) {
     if (profile > 4) return -1;
     return select_effect(dev, profile);
 }
 
 int keyrox_set_key_remap(keyrox_device_t *dev, uint8_t key_index, uint16_t target_code) {
-    if (!dev) return -1;
+    if (!dev || key_index >= KEYROX_TKL_KEY_COUNT) return -1;
     uint8_t code_bytes[2] = { (uint8_t)(target_code & 0xFF), (uint8_t)((target_code >> 8) & 0xFF) };
     uint32_t offset = (uint32_t)(key_index * 2);
     keyrox_packet_t pkt;
@@ -448,17 +472,15 @@ int keyrox_sync_display_brightness(keyrox_device_t *dev, bool sleeping) {
     int fd = lock_transport();
     if (fd < 0) return -1;
     int result = sync_display_brightness_unlocked(dev, sleeping);
-    close(fd);
+    unlock_transport(fd);
     return result;
 }
 
-int keyrox_stream_matrix(keyrox_device_t *dev, const keyrox_color_t *colors, size_t count) {
+static int keyrox_stream_matrix_unlocked(keyrox_device_t *dev, const keyrox_color_t *colors, size_t count) {
     if (!dev || !colors || count != KEYROX_TKL_KEY_COUNT) return -1;
     if (select_effect(dev, (uint8_t)keyrox_mode_to_wire(KEYROX_MODE_CUSTOM)) != 0) return -1;
     keyrox_packet_t pkt;
     keyrox_matrix_packet_init(&pkt, colors, count);
-    int fd = lock_transport();
-    if (fd < 0) return -1;
     int result = send_packet_unlocked(dev, &pkt);
     if (result == 0) {
         CFDataRef frame = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&pkt, sizeof(pkt));
@@ -467,11 +489,10 @@ int keyrox_stream_matrix(keyrox_device_t *dev, const keyrox_color_t *colors, siz
             CFRelease(frame);
         } else result = -1;
     }
-    close(fd);
     return result;
 }
 
-int keyrox_set_mode_colors(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t fg_r, uint8_t fg_g, uint8_t fg_b, uint8_t bg_r, uint8_t bg_g, uint8_t bg_b) {
+static int keyrox_set_mode_colors_unlocked(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t fg_r, uint8_t fg_g, uint8_t fg_b, uint8_t bg_r, uint8_t bg_g, uint8_t bg_b) {
     int effect = keyrox_mode_to_wire(mode);
     if (effect < 0 || mode == KEYROX_MODE_CUSTOM) return -1;
     uint8_t params[MODE_PARAM_SIZE];
@@ -489,9 +510,9 @@ int keyrox_set_mode_color(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t r, u
     return keyrox_set_mode_colors(dev, mode, r, g, b, 0, 0, 0);
 }
 
-int keyrox_set_color(keyrox_device_t *dev, uint8_t r, uint8_t g, uint8_t b) {
-    if (keyrox_set_mode_color(dev, KEYROX_MODE_CONST, r, g, b) != 0) return -1;
-    return keyrox_set_brightness(dev, 4);
+static int keyrox_set_color_unlocked(keyrox_device_t *dev, uint8_t r, uint8_t g, uint8_t b) {
+    if (keyrox_set_mode_colors_unlocked(dev, KEYROX_MODE_CONST, r, g, b, 0, 0, 0) != 0) return -1;
+    return keyrox_set_brightness_unlocked(dev, 4);
 }
 
 uint32_t keyrox_get_pid(keyrox_device_t *dev) {
@@ -509,10 +530,10 @@ int keyrox_set_key_color(keyrox_device_t *dev, uint8_t key_index, uint8_t r, uin
      * Custom per-key backlight zones are recorded on hardware via Fn + Pause.
      * Do NOT send CMD_05 with key offsets as it corrupts mode table in EEPROM.
      */
-    return 0;
+    return -1;
 }
 
-int keyrox_restore_default_modes(keyrox_device_t *dev) {
+static int keyrox_restore_default_modes_unlocked(keyrox_device_t *dev) {
     if (!dev) return -1;
 
     /* Factory default mode parameters for all 18 GK8911M modes */
@@ -543,12 +564,14 @@ int keyrox_restore_default_modes(keyrox_device_t *dev) {
             write_mode_params(dev, (uint8_t)effect, default_table[m]) != 0) return -1;
     }
 
-    if (keyrox_set_mode(dev, KEYROX_MODE_WAVE, KEYROX_DIR_LEFT) != 0 ||
-        keyrox_set_brightness(dev, 4) != 0 || keyrox_set_speed(dev, 2) != 0) return -1;
-    return keyrox_save_settings(dev);
+    if (keyrox_set_mode_unlocked(dev, KEYROX_MODE_WAVE, KEYROX_DIR_LEFT) != 0 ||
+        keyrox_set_brightness_unlocked(dev, 4) != 0 || keyrox_set_speed_unlocked(dev, 2) != 0) return -1;
+    keyrox_packet_t save;
+    keyrox_packet_init(&save, KEYROX_CMD_SAVE, 0, 0, NULL, 0);
+    return send_packet_unlocked(dev, &save);
 }
 
-int keyrox_get_status(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *out_bright, uint8_t *out_speed, uint8_t *out_profile, char *fw_version, size_t fw_ver_len) {
+static int keyrox_get_status_unlocked(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *out_bright, uint8_t *out_speed, uint8_t *out_profile, char *fw_version, size_t fw_ver_len) {
     if (!dev) return -1;
 
     uint8_t effect;
@@ -578,7 +601,7 @@ int keyrox_get_status(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *ou
     /* 4. Read Device Info (FW version) */
     if (fw_version && fw_ver_len > 0) {
         uint8_t dev_info[90] = {0};
-        if (keyrox_read_packet(dev, KEYROX_CMD_DEV_INFO, 0, 0, dev_info, sizeof(dev_info)) == 0) {
+        if (read_packet_unlocked(dev, KEYROX_CMD_DEV_INFO, 0, 0, dev_info, sizeof(dev_info)) == 0) {
             char found_str[64] = {0};
             for (size_t i = 0; i < sizeof(dev_info) - 8; ++i) {
                 if (dev_info[i] == 'G' && dev_info[i+1] == 'K' && dev_info[i+2] == '8') {
@@ -599,4 +622,84 @@ int keyrox_get_status(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *ou
     }
 
     return 0;
+}
+
+int keyrox_set_mode(keyrox_device_t *dev, keyrox_mode_t mode, keyrox_direction_t dir) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_set_mode_unlocked(dev, mode, dir);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_set_brightness(keyrox_device_t *dev, uint8_t level) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_set_brightness_unlocked(dev, level);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_set_speed(keyrox_device_t *dev, uint8_t speed) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_set_speed_unlocked(dev, speed);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_set_direction(keyrox_device_t *dev, keyrox_direction_t dir) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_set_direction_unlocked(dev, dir);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_set_profile(keyrox_device_t *dev, uint8_t profile) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_set_profile_unlocked(dev, profile);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_stream_matrix(keyrox_device_t *dev, const keyrox_color_t *colors, size_t count) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_stream_matrix_unlocked(dev, colors, count);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_set_mode_colors(keyrox_device_t *dev, keyrox_mode_t mode, uint8_t fg_r, uint8_t fg_g, uint8_t fg_b, uint8_t bg_r, uint8_t bg_g, uint8_t bg_b) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_set_mode_colors_unlocked(dev, mode, fg_r, fg_g, fg_b, bg_r, bg_g, bg_b);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_set_color(keyrox_device_t *dev, uint8_t r, uint8_t g, uint8_t b) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_set_color_unlocked(dev, r, g, b);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_restore_default_modes(keyrox_device_t *dev) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_restore_default_modes_unlocked(dev);
+    unlock_transport(fd);
+    return result;
+}
+
+int keyrox_get_status(keyrox_device_t *dev, keyrox_mode_t *out_mode, uint8_t *out_bright, uint8_t *out_speed, uint8_t *out_profile, char *fw_version, size_t fw_ver_len) {
+    int fd = lock_transport();
+    if (fd < 0) return -1;
+    int result = keyrox_get_status_unlocked(dev, out_mode, out_bright, out_speed, out_profile, fw_version, fw_ver_len);
+    unlock_transport(fd);
+    return result;
 }
