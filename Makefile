@@ -37,6 +37,10 @@ test:
 	$(CC) $(OBJCFLAGS) -I. tests/test_watchdog.m keyrox_reset.m keyrox_hid.c keyrox_proto.c $(LDFLAGS) -framework AppKit -framework CoreGraphics -o tests/test_watchdog
 	@./tests/test_watchdog
 
+test-webkit: gui
+	$(CC) $(OBJCFLAGS) -I. tests/test_webkit_smoke.m -framework Cocoa -framework WebKit -o tests/test_webkit_smoke
+	@./tests/test_webkit_smoke gui/build/Keyrox.app/Contents/Resources/ui/index.html
+
 $(TARGET): $(OBJ)
 	$(CC) $(OBJ) $(LDFLAGS) -o $@
 
@@ -53,7 +57,7 @@ universal:
 	$(MAKE) -C daemon universal
 
 clean:
-	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation tests/test_recovery tests/test_service tests/test_bridge_policy
+	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation tests/test_recovery tests/test_service tests/test_bridge_policy tests/test_webkit_smoke
 	$(MAKE) -C daemon clean
 	$(MAKE) -C gui clean
 
@@ -66,4 +70,4 @@ install: $(TARGET)
 	chmod +x $(INSTALL_DIR)/keyrox-watchdog
 	@echo "Installed $(TARGET) and keyrox-watchdog to $(INSTALL_DIR)"
 
-.PHONY: all clean install universal daemon gui test
+.PHONY: all clean install universal daemon gui test test-webkit
