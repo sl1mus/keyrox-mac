@@ -28,6 +28,7 @@
 @interface AppDelegate () {
     keyrox_device_t *_dev;
     dispatch_queue_t _hidQueue;
+    dispatch_queue_t _serviceQueue;
     NSTimer *_pollTimer;
     BOOL _lastConnected;
     NSTimeInterval _lastWakeReset;
@@ -169,6 +170,7 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)aNotification {
     _hidQueue = dispatch_queue_create("org.redsquare.keyrox.hid", DISPATCH_QUEUE_SERIAL);
+    _serviceQueue = dispatch_queue_create("org.redsquare.keyrox.service", DISPATCH_QUEUE_SERIAL);
     _lastConnected = NO;
 
     [self setupMainMenu];
@@ -827,7 +829,7 @@
 }
 
 - (void)checkWatchdogStatus {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    dispatch_async(_serviceQueue, ^{
         NSDictionary *status = keyrox_service_status();
         dispatch_async(dispatch_get_main_queue(), ^{
             [self sendJSEvent:@"onWatchdogStatus" data:status];
@@ -836,7 +838,7 @@
 }
 
 - (void)installWatchdogDaemon {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    dispatch_async(_serviceQueue, ^{
         NSString *binary = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Contents/MacOS/keyrox-watchdog"];
         int result = keyrox_service_install(binary.fileSystemRepresentation);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -849,7 +851,7 @@
 }
 
 - (void)uninstallWatchdogDaemon {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    dispatch_async(_serviceQueue, ^{
         int result = keyrox_service_uninstall();
         dispatch_async(dispatch_get_main_queue(), ^{
             [self sendJSEvent:@"onToastMessage" data:@{@"message": result == 0 ?

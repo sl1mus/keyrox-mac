@@ -14,19 +14,20 @@ static NSString *const KRLabel = @"io.github.sl1mus.keyrox-watchdog";
 static NSString *const KRLegacy = @"com.kistenev.juchen-keepalive";
 typedef int (^KRRunner)(NSArray<NSString *> *, NSString **);
 
-static int KRLaunchctl(NSArray<NSString *> *args, NSString **output) {
+static int KRRunTask(NSString *executable, NSArray<NSString *> *args, NSTimeInterval timeout, NSString **output) {
+    if (output) *output = nil;
     // Capture to an anonymous file: no pipe buffer deadlock, bounded wait.
     FILE *file = tmpfile();
     if (!file) return -1;
     NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fileno(file) closeOnDealloc:NO];
     NSTask *task = [NSTask new];
-    task.executableURL = [NSURL fileURLWithPath:@"/bin/launchctl"];
+    task.executableURL = [NSURL fileURLWithPath:executable];
     task.arguments = args;
     task.standardOutput = handle;
     task.standardError = handle;
     int result = -1;
     if ([task launchAndReturnError:nil]) {
-        NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 10;
+        NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + timeout;
         while (task.running && NSProcessInfo.processInfo.systemUptime < deadline) usleep(20000);
         if (task.running) {
             kill(task.processIdentifier, SIGKILL);
@@ -41,6 +42,10 @@ static int KRLaunchctl(NSArray<NSString *> *args, NSString **output) {
     }
     fclose(file);
     return result;
+}
+
+static int KRLaunchctl(NSArray<NSString *> *args, NSString **output) {
+    return KRRunTask(@"/bin/launchctl", args, 10, output);
 }
 
 static NSString *KRDomain(void) { return [NSString stringWithFormat:@"gui/%u", (unsigned)getuid()]; }
@@ -213,8 +218,10 @@ int keyrox_service_cli_install(void) {
         NSString *path = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:executable length:strlen(executable)];
         NSString *sibling = [[path.stringByResolvingSymlinksInPath stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"keyrox-watchdog"];
         // No search through current directory or PATH. Prefer the matching CLI installation.
-        if (access(sibling.fileSystemRepresentation, X_OK) != 0)
-            sibling = @"/Applications/Keyrox.app/Contents/MacOS/keyrox-watchdog";
+        if (access(sibling.fileSystemRepresentation, X_OK) != 0) {
+            NSString *buildSibling = [[path.stringByResolvingSymlinksInPath stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"daemon/keyrox-watchdog"];
+            sibling = access(buildSibling.fileSystemRepresentation, X_OK) == 0 ? buildSibling : @"/Applications/Keyrox.app/Contents/MacOS/keyrox-watchdog";
+        }
         return keyrox_service_install(sibling.fileSystemRepresentation);
     }
 }

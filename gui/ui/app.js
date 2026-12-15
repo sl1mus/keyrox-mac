@@ -781,9 +781,16 @@
   let watchdogInstalled = false;
   let watchdogRunning = false;
   let watchdogStateKnown = false;
+  let watchdogActionPending = false;
 
   document.getElementById('btn-toggle-watchdog')?.addEventListener('click', () => {
-    if (!watchdogStateKnown) { showToast('Состояние службы неизвестно'); return; }
+    if (watchdogActionPending) return;
+    if (!watchdogStateKnown) {
+      showToast('Повторная проверка состояния службы...');
+      sendToNative({ action: 'getWatchdogStatus' });
+      return;
+    }
+    watchdogActionPending = true;
     if (watchdogInstalled || watchdogRunning) {
       showToast('Остановка и удаление фоновой службы...');
       sendToNative({ action: 'uninstallWatchdog' });
@@ -973,6 +980,7 @@
 
   window.onWatchdogStatus = function(status) {
     if (!status) return;
+    watchdogActionPending = false;
     watchdogStateKnown = status.known === true;
     watchdogInstalled = !!status.installed;
     watchdogRunning = !!status.running;
@@ -984,7 +992,7 @@
     if (!watchdogStateKnown) {
       if (badge) { badge.textContent = 'Состояние неизвестно'; badge.className = 'info-val code text-orange'; }
       if (infoWatchdog) { infoWatchdog.textContent = 'Не подтверждено'; infoWatchdog.className = 'info-val code text-orange'; }
-      if (btnText) btnText.textContent = 'Состояние службы неизвестно';
+      if (btnText) btnText.textContent = 'Повторить проверку состояния';
       return;
     }
     if (status.running) {

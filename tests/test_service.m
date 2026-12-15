@@ -3,6 +3,15 @@
 
 int main(void) {
     @autoreleasepool {
+        NSString *output = nil;
+        NSString *literal = @"path with spaces & 'quote' \"double\" $(literal)";
+        assert(KRRunTask(@"/usr/bin/printf", @[@"%s", literal], 3, &output) == 0);
+        assert([output isEqual:literal]);
+        assert(KRRunTask(@"/usr/bin/false", @[], 3, NULL) != 0);
+        NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+        assert(KRRunTask(@"/bin/sleep", @[@"5"], 0.1, NULL) == -1);
+        assert(NSProcessInfo.processInfo.systemUptime - start < 2);
+        puts("PASS: direct subprocess argument preservation, nonzero exit and bounded timeout");
         NSString *home = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Keyrox test & '%@", NSUUID.UUID.UUIDString]];
         assert(KRDirectory(home));
         NSString *source = [home stringByAppendingPathComponent:@"source"];
