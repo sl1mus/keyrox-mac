@@ -21,8 +21,9 @@ universal:
 	$(MAKE) clean
 	$(MAKE) ARCH_FLAGS="-arch arm64 -arch x86_64"
 
-$(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.github.sl1mus.keyrox-watchdog.plist ../keyrox_proto.h ../keyrox_hid.h ../keyrox_keys.h ../keyrox_reset.h ../keyrox_transport_internal.h ../keyrox_recovery.h ../keyrox_service.h src/AppDelegate.h src/KeyroxValidation.h src/KeyroxBridgePolicy.h Info.plist ui/index.html ui/style.css ui/app.js ui/keys.js $(wildcard assets/*)
+$(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.github.sl1mus.keyrox-watchdog.plist ../keyrox_proto.h ../keyrox_hid.h ../keyrox_keys.h ../keyrox_reset.h ../keyrox_transport_internal.h ../keyrox_recovery.h ../keyrox_service.h src/AppDelegate.h src/KeyroxValidation.h src/KeyroxBridgePolicy.h Info.plist ui/index.html ui/style.css ui/app.js ui/keys.js assets/Keyrox.icns assets/logo.svg ../LICENSE ../docs/ASSET_PROVENANCE.md
 	@echo "===> Creating App Bundle structure..."
+	@rm -rf "$(APP_BUNDLE)"
 	@mkdir -p $(MACOS_DIR) $(RESOURCES_DIR)/ui/assets
 	@echo "===> Compiling Mach-O executable..."
 	$(CC) $(ARCH_FLAGS) $(OBJCFLAGS) -I.. $(FRAMEWORKS) $(C_SRCS) $(OBJC_SRCS) -o $(MACOS_DIR)/$(APP_NAME)
@@ -37,7 +38,9 @@ $(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.g
 	@cp ui/style.css $(RESOURCES_DIR)/ui/
 	@cp ui/app.js $(RESOURCES_DIR)/ui/
 	@cp ui/keys.js $(RESOURCES_DIR)/ui/
-	@cp -R assets/* $(RESOURCES_DIR)/ui/assets/
+	@cp assets/logo.svg $(RESOURCES_DIR)/ui/assets/logo.svg
+	@cp ../LICENSE $(RESOURCES_DIR)/LICENSE
+	@cp ../docs/ASSET_PROVENANCE.md $(RESOURCES_DIR)/ASSET_PROVENANCE.md
 	@echo "===> Signing Bundle (ad-hoc)..."
 	@codesign --force --deep --sign - $(APP_BUNDLE)
 	@touch $(APP_BUNDLE)

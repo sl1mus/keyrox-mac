@@ -44,3 +44,8 @@ jobs:
 
       - name: Real WebKit bundled UI smoke test
         run: make test-webkit
+
+      - name: Build universal candidate DMG and verify its contents
+        run: |
+          make -C gui package
+          bash scripts/verify_candidate_dmg.sh gui/build/dist/Keyrox-macOS.dmg

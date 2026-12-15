@@ -1,12 +1,5 @@
 /* Red Square Keyrox TKL - macOS Native Direct UI Styling */
 
-@font-face {
-  font-family: 'OpenSans';
-  src: url('assets/OpenSans.ttf') format('truetype');
-  font-weight: normal;
-  font-style: normal;
-}
-
 :root {
   --bg-primary: #121316;
   --bg-card: rgba(24, 26, 32, 0.92);
@@ -31,7 +24,7 @@
 }
 
 body {
-  font-family: 'OpenSans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   color: var(--text-main);
   background-color: #0c0e13;
   background-image: 
@@ -269,8 +262,8 @@ body {
   left: 50%;
   transform: translateX(-50%) scale(1.15);
   transform-origin: top center;
-  background: url('assets/img_keyboard_bg.png') no-repeat 0 0;
-  background-size: 2024px 231px;
+  background: linear-gradient(160deg, #313641, #171a20 60%, #20242c);
+  outline: 1px solid #444a55;
   border-radius: 6px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
@@ -286,7 +279,7 @@ body {
   font-weight: 700;
   border-radius: 3px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.02);
+  background: linear-gradient(180deg, #3b414c, #292e37);
   cursor: pointer;
   box-sizing: border-box;
   transition: all 0.12s ease;
