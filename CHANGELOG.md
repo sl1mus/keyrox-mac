@@ -3,6 +3,8 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Restrict privileged WebKit messages and navigation to bundled main document; remove web-triggered snapshots, restrict external URLs, and pass native events as structured data.
+- Pin checkout action and remove unrelated automatic installation into Antigravity directories.
 - Separate local snapshots P1–P4 from hardware effects; reject unverified hardware profile switching, make lighting application and Flash save explicit, and validate imported snapshots.
 - Report unknown firmware rather than inventing a firmware value.
 - Share a user-session LaunchAgent manager between CLI and GUI, use argument-based launchctl calls and structured plist serialization, verify registration and roll back failed replacements.

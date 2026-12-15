@@ -1,4 +1,5 @@
 #import "KeyroxValidation.h"
+#import "KeyroxBridgePolicy.h"
 #import "AppDelegate.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <sys/stat.h>
@@ -28,6 +29,7 @@
 @interface AppDelegate () {
     keyrox_device_t *_dev;
     dispatch_queue_t _hidQueue;
+    NSURL *_trustedUIURL;
     dispatch_queue_t _serviceQueue;
     NSTimer *_pollTimer;
     BOOL _lastConnected;
@@ -208,7 +210,6 @@
     WKUserContentController *userContent = [[WKUserContentController alloc] init];
     [userContent addScriptMessageHandler:self name:@"keyrox"];
     config.userContentController = userContent;
-    [config.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
 
     self.webView = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:config];
     self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -223,20 +224,16 @@
     dragView.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     [self.window.contentView addSubview:dragView positioned:NSWindowAbove relativeTo:self.webView];
 
-    // Load UI HTML
-    NSURL *uiURL = [[NSBundle mainBundle] URLForResource:@"index" withExtension:@"html" subdirectory:@"ui"];
-    if (uiURL) {
-        [self.webView loadFileURL:uiURL allowingReadAccessToURL:[[NSBundle mainBundle] resourceURL]];
-    } else {
-        // Fallback to current working directory for development
-        NSString *cwd = [[NSFileManager defaultManager] currentDirectoryPath];
-        NSString *localPath = [cwd stringByAppendingPathComponent:@"gui/ui/index.html"];
-        if (![[NSFileManager defaultManager] fileExistsAtPath:localPath]) {
-            localPath = [cwd stringByAppendingPathComponent:@"ui/index.html"];
-        }
-        NSURL *localURL = [NSURL fileURLWithPath:localPath];
-        [self.webView loadFileURL:localURL allowingReadAccessToURL:[localURL URLByDeletingLastPathComponent]];
+    // Never load privileged UI from an arbitrary working directory.
+    _trustedUIURL = [[NSBundle mainBundle] URLForResource:@"index" withExtension:@"html" subdirectory:@"ui"];
+    if (!_trustedUIURL) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Keyrox UI resources are missing";
+        [alert runModal];
+        [NSApp terminate:nil];
+        return;
     }
+    [self.webView loadFileURL:_trustedUIURL allowingReadAccessToURL:[_trustedUIURL URLByDeletingLastPathComponent]];
 
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -261,8 +258,16 @@
 
 #pragma mark - WKNavigationDelegate
 
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
+decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    BOOL allowed = webView == self.webView &&
+        KRTrustedDocument(_trustedUIURL, action.request.URL, action.targetFrame.isMainFrame);
+    decisionHandler(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     NSLog(@"[Keyrox] Web view loaded successfully.");
+#if DEBUG
     NSString *snapName = [[[NSProcessInfo processInfo] environment] objectForKey:@"KEYROX_AUTO_SNAPSHOT"];
     if (snapName) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -283,9 +288,12 @@
             });
         }
     }
+#endif
 }
 
+#if DEBUG
 - (void)captureSnapshot:(NSString *)filename {
+    if (!KRValidSnapshotName(filename)) return;
     WKSnapshotConfiguration *snapConfig = [[WKSnapshotConfiguration alloc] init];
     [self.webView takeSnapshotWithConfiguration:snapConfig completionHandler:^(NSImage *snapshot, NSError *error) {
         if (snapshot) {
@@ -299,13 +307,14 @@
                 targetDir = paths.firstObject ?: NSTemporaryDirectory();
             }
             NSString *path = [targetDir stringByAppendingPathComponent:filename];
-            [pngData writeToFile:path atomically:YES];
-            NSLog(@"[Keyrox] Successfully saved UI snapshot to %@", path);
+            if ([pngData writeToFile:path options:NSDataWritingAtomic error:nil])
+                NSLog(@"[Keyrox] Successfully saved UI snapshot to %@", path);
         } else {
             NSLog(@"[Keyrox] Snapshot failed: %@", error);
         }
     }];
 }
+#endif
 
 #pragma mark - Device Helpers
 
@@ -361,18 +370,18 @@
 }
 
 - (void)sendJSEvent:(NSString *)eventName data:(NSDictionary *)data {
-    NSError *err = nil;
-    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:data options:0 error:&err];
-    if (!jsonData) return;
-    NSString *jsonStr = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
-    NSString *js = [NSString stringWithFormat:@"window.%@ && window.%@(%@);", eventName, eventName, jsonStr];
-    [self.webView evaluateJavaScript:js completionHandler:nil];
+    if (!KRTrustedDocument(_trustedUIURL, self.webView.URL, YES)) return;
+    [self.webView callAsyncJavaScript:@"const handler = window[eventName]; if (typeof handler === 'function') handler(payload);"
+                           arguments:@{@"eventName":eventName, @"payload":data}
+                             inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
 
 #pragma mark - Script Message Handler
 
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
-    if (![message.name isEqualToString:@"keyrox"]) return;
+    if (![message.name isEqualToString:@"keyrox"] || message.webView != self.webView ||
+        !KRTrustedDocument(_trustedUIURL, message.frameInfo.request.URL, message.frameInfo.isMainFrame) ||
+        !KRTrustedDocument(_trustedUIURL, self.webView.URL, YES)) return;
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
 
     NSDictionary *dict = (NSDictionary *)message.body;
@@ -392,10 +401,8 @@
         return;
     }
     if ([action isEqualToString:@"openUrl"]) {
-        NSString *urlStr = dict[@"url"];
-        if (urlStr) {
-            [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:urlStr]];
-        }
+        NSURL *url = KRProjectURL(dict[@"url"]);
+        if (url) [[NSWorkspace sharedWorkspace] openURL:url];
         return;
     }
     if ([action isEqualToString:@"showAbout"]) {
@@ -424,13 +431,6 @@
     }
     if ([action isEqualToString:@"uninstallWatchdog"]) {
         [self uninstallWatchdogDaemon];
-        return;
-    }
-    if ([action isEqualToString:@"takeSnapshot"]) {
-        NSString *name = dict[@"name"] ?: @"keyrox_tab_snapshot.png";
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self captureSnapshot:name];
-        });
         return;
     }
     if ([action isEqualToString:@"saveProfileToFile"]) {

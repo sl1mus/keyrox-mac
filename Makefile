@@ -9,7 +9,6 @@ OBJ = $(C_SRC:.c=.o) $(OBJC_SRC:.m=.o)
 TARGET = keyrox-ctl
 
 INSTALL_DIR ?= $(HOME)/.local/bin
-AGY_BIN_DIR ?= $(HOME)/.gemini/antigravity/bin
 
 all: $(TARGET) daemon
 
@@ -31,6 +30,8 @@ test:
 	@./tests/test_service
 	$(CC) $(OBJCFLAGS) -I. tests/test_gui_validation.m -framework Foundation -framework CoreFoundation -o tests/test_gui_validation
 	@./tests/test_gui_validation
+	$(CC) $(OBJCFLAGS) -I. tests/test_bridge_policy.m -framework Foundation -o tests/test_bridge_policy
+	@./tests/test_bridge_policy
 	$(CC) $(CFLAGS) -I. tests/test_hid_transactions.c keyrox_proto.c -framework IOKit -framework CoreFoundation -o tests/test_hid_transactions
 	@./tests/test_hid_transactions
 	$(CC) $(OBJCFLAGS) -I. tests/test_watchdog.m keyrox_reset.m keyrox_hid.c keyrox_proto.c $(LDFLAGS) -framework AppKit -framework CoreGraphics -o tests/test_watchdog
@@ -52,7 +53,7 @@ universal:
 	$(MAKE) -C daemon universal
 
 clean:
-	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation tests/test_recovery tests/test_service
+	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation tests/test_recovery tests/test_service tests/test_bridge_policy
 	$(MAKE) -C daemon clean
 	$(MAKE) -C gui clean
 
@@ -63,7 +64,6 @@ install: $(TARGET)
 	chmod +x $(INSTALL_DIR)/$(TARGET)
 	cp daemon/keyrox-watchdog $(INSTALL_DIR)/keyrox-watchdog
 	chmod +x $(INSTALL_DIR)/keyrox-watchdog
-	@if [ -d "$(AGY_BIN_DIR)" ]; then cp $(TARGET) $(AGY_BIN_DIR)/$(TARGET) && chmod +x $(AGY_BIN_DIR)/$(TARGET); cp daemon/keyrox-watchdog $(AGY_BIN_DIR)/keyrox-watchdog && chmod +x $(AGY_BIN_DIR)/keyrox-watchdog; fi
 	@echo "Installed $(TARGET) and keyrox-watchdog to $(INSTALL_DIR)"
 
 .PHONY: all clean install universal daemon gui test
