@@ -59,6 +59,16 @@ static void check_strings(const uint8_t *data,size_t size) {
     rc=keyrox_parse_uint(text,0,INT_MAX,&actual);
     assert((rc==0)==(expected>=0));
     assert(actual==(expected>=0?expected:-999));
+    actual=-999;
+    expected=decimal_oracle(text,4);
+    rc=keyrox_parse_uint(text,2,4,&actual);
+    assert((rc==0)==(expected>=2));
+    assert(actual==(expected>=2?expected:-999));
+    assert(keyrox_parse_uint(NULL,0,4,&actual)!=0);
+    assert(keyrox_parse_uint(text,0,4,NULL)!=0);
+    assert(keyrox_parse_uint(text,-1,4,&actual)!=0);
+    assert(keyrox_parse_uint(text,4,3,&actual)!=0);
+    assert(keyrox_string_to_mode(NULL)==-1);
     assert(keyrox_string_to_mode(text)==mode_oracle(text));
     uint8_t want[3]={0}, got[3]={91,92,93};
     int want_rc=color_oracle(text,want);
@@ -66,6 +76,10 @@ static void check_strings(const uint8_t *data,size_t size) {
     assert((rc==0)==(want_rc==0));
     if (rc==0) assert(memcmp(want,got,3)==0);
     else assert(got[0]==91 && got[1]==92 && got[2]==93);
+    assert(keyrox_parse_color(NULL,&got[0],&got[1],&got[2])!=0);
+    assert(keyrox_parse_color(text,NULL,&got[1],&got[2])!=0);
+    assert(keyrox_parse_color(text,&got[0],NULL,&got[2])!=0);
+    assert(keyrox_parse_color(text,&got[0],&got[1],NULL)!=0);
 }
 static void check_packets(const uint8_t *data,size_t size) {
     uint8_t bytes[KEYROX_PAYLOAD_MAX];
@@ -104,7 +118,7 @@ static void check_packets(const uint8_t *data,size_t size) {
 }
 int LLVMFuzzerTestOneInput(const uint8_t *data,size_t size) {
     if(!size || size>1024) return 0;
-    if(data[0]&1) check_packets(data,size);
+    if(data[0]&1) { if(size>1) check_packets(data+1,size-1); }
     else check_strings(data+1,size-1);
     return 0;
 }

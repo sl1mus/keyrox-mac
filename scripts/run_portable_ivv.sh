@@ -30,6 +30,11 @@ p=pathlib.Path(sys.argv[1])
 seeds=[b"",b"0",b"4",b"19",b"20",b"+1",b"-0",b" 1",b"2147483647",b"2147483648",b"999999999999999999999",b"#00ff88",b"abcDEF",b"255,0,17",b"1,2,",b"1,2,3,4",b"wave",b"STATIC",b"rainbow",b"multizone",b"ripple"]
 for i,s in enumerate(seeds): (p/str(i)).write_bytes(b"\x00"+s)
 for i,s in enumerate([bytes([1]),b"\x01"+bytes(range(256))*2,b"\x01"+b"\xff"*512,b"\x01"+b"\x00"*512]): (p/("packet"+str(i))).write_bytes(s)
+for n in (0,1,511,512,513,65535):
+    for use in (0,1):
+        for count in (0,1,87,88,255):
+            payload=bytes([n>>8,n&255,0,0,0,0,use,4,0,count,use,128])
+            (p/("boundary-%d-%d-%d"%(n,use,count))).write_bytes(b"\x01"+payload)
 PY
 "$cc" "${flags[@]}" -fsanitize=fuzzer,address,undefined -fprofile-instr-generate -fcoverage-mapping \
   tests/fuzz_portable.c keyrox_proto.c -o "$work/fuzz"
@@ -38,3 +43,4 @@ export LLVM_PROFILE_FILE="$work/fuzz.profraw"
 "$profdata" merge -sparse "$work/fuzz.profraw" -o "$work/fuzz.profdata"
 "$cov" report "$work/fuzz" -instr-profile="$work/fuzz.profdata" keyrox_proto.c keyrox_parse.h
 echo 'PASS: portable fuzzing and scoped coverage report'
+node tests/test_profile_mutations.js
