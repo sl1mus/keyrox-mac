@@ -3,6 +3,11 @@
 This summary is based on the published GitHub releases. Release notes are historical descriptions, not an independent certification of every claim.
 
 ## [Unreleased]
+- Retry dimming after a failed write or readback; preserve the saved brightness for wake restoration. Add failure-injection tests.
+- Validate CLI and native bridge numeric inputs before narrowing, reject malformed RGB values, and propagate reset/remap failures.
+- Defer reset/remap UI changes until native transport acceptance; distinguish command submission from verified persistent state.
+- Serialize compound HID operations across their full read/modify/write/verify sequence; add mock transport tests.
+- Reject unsupported per-key writes and out-of-range remap indices; track build dependencies.
 - Render imported remapping labels as text and add a regression test.
 - Clarify hardware compatibility, recovery limitations and contributor safety guidance.
 - Document private security reporting and release history.

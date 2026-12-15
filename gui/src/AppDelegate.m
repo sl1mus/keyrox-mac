@@ -1,3 +1,4 @@
+#import "KeyroxValidation.h"
 #import "AppDelegate.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <sys/stat.h>
@@ -373,7 +374,7 @@
 
     NSDictionary *dict = (NSDictionary *)message.body;
     NSString *action = dict[@"action"];
-    if (!action) return;
+    if (![action isKindOfClass:[NSString class]]) return;
 
     if ([action isEqualToString:@"closeWindow"]) {
         [NSApp terminate:nil];
@@ -524,46 +525,50 @@
         if (!dev) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self sendJSEvent:@"onDeviceStatus" data:@{@"connected": @NO}];
+                if (dict[@"requestId"]) [self sendJSEvent:@"onHardwareResult" data:@{@"requestId": dict[@"requestId"], @"accepted": @NO}];
             });
             return;
         }
 
-        int result = 0;
+        int result = -1;
         if ([action isEqualToString:@"getStatus"]) {
             [self checkDeviceStatus];
+            result = 0;
         }
         else if ([action isEqualToString:@"setMode"]) {
-            int modeVal = [dict[@"mode"] intValue];
-            int dirVal = dict[@"dir"] ? [dict[@"dir"] intValue] : 0;
-            result = keyrox_set_mode(dev, (keyrox_mode_t)modeVal, (keyrox_direction_t)dirVal);
+            int modeVal, dirVal;
+            if (KRReadInteger(dict[@"mode"], 0, KEYROX_MODE_COUNT - 1, &modeVal) &&
+                KROptionalInteger(dict, @"dir", 0, 3, 0, &dirVal))
+                result = keyrox_set_mode(dev, (keyrox_mode_t)modeVal, (keyrox_direction_t)dirVal);
         }
         else if ([action isEqualToString:@"setDirection"]) {
-            result = keyrox_set_direction(dev, (keyrox_direction_t)[dict[@"dir"] intValue]);
+            int direction;
+            if (KRReadInteger(dict[@"dir"], 0, 3, &direction)) result = keyrox_set_direction(dev, (keyrox_direction_t)direction);
         }
         else if ([action isEqualToString:@"setBrightness"]) {
-            int val = [dict[@"value"] intValue];
-            result = keyrox_set_brightness(dev, (uint8_t)val);
+            int val;
+            if (KRReadInteger(dict[@"value"], 0, 4, &val)) result = keyrox_set_brightness(dev, (uint8_t)val);
         }
         else if ([action isEqualToString:@"setSpeed"]) {
-            int val = [dict[@"value"] intValue];
-            result = keyrox_set_speed(dev, (uint8_t)val);
+            int val;
+            if (KRReadInteger(dict[@"value"], 0, 4, &val)) result = keyrox_set_speed(dev, (uint8_t)val);
         }
         else if ([action isEqualToString:@"setProfile"]) {
-            int val = [dict[@"profile"] intValue];
-            result = keyrox_set_profile(dev, (uint8_t)val);
+            int val;
+            if (KRReadInteger(dict[@"profile"], 0, 4, &val)) result = keyrox_set_profile(dev, (uint8_t)val);
         }
         else if ([action isEqualToString:@"setColor"]) {
-            int r = [dict[@"r"] intValue];
-            int g = [dict[@"g"] intValue];
-            int b = [dict[@"b"] intValue];
-            int mode = dict[@"mode"] ? [dict[@"mode"] intValue] : -1;
-            int bg_r = dict[@"bg_r"] ? [dict[@"bg_r"] intValue] : 0;
-            int bg_g = dict[@"bg_g"] ? [dict[@"bg_g"] intValue] : 0;
-            int bg_b = dict[@"bg_b"] ? [dict[@"bg_b"] intValue] : 0;
-            if (mode >= 0) {
-                result = keyrox_set_mode_colors(dev, (keyrox_mode_t)mode, (uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)bg_r, (uint8_t)bg_g, (uint8_t)bg_b);
-            } else {
-                result = keyrox_set_color(dev, (uint8_t)r, (uint8_t)g, (uint8_t)b);
+            int r, g, b, mode, bg_r, bg_g, bg_b;
+            if (KRReadInteger(dict[@"r"], 0, 255, &r) &&
+                KRReadInteger(dict[@"g"], 0, 255, &g) &&
+                KRReadInteger(dict[@"b"], 0, 255, &b) &&
+                KROptionalInteger(dict, @"mode", -1, KEYROX_MODE_COUNT - 1, -1, &mode) &&
+                KROptionalInteger(dict, @"bg_r", 0, 255, 0, &bg_r) &&
+                KROptionalInteger(dict, @"bg_g", 0, 255, 0, &bg_g) &&
+                KROptionalInteger(dict, @"bg_b", 0, 255, 0, &bg_b)) {
+                if (mode >= 0)
+                    result = keyrox_set_mode_colors(dev, (keyrox_mode_t)mode, (uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)bg_r, (uint8_t)bg_g, (uint8_t)bg_b);
+                else result = keyrox_set_color(dev, (uint8_t)r, (uint8_t)g, (uint8_t)b);
             }
             if (result == 0) {
                 dispatch_async(dispatch_get_main_queue(), ^{
@@ -576,30 +581,36 @@
             result = -1;
             if ([matrix isKindOfClass:[NSArray class]] && matrix.count == KEYROX_TKL_KEY_COUNT) {
                 keyrox_color_t colors[KEYROX_TKL_KEY_COUNT];
+                BOOL valid = YES;
                 for (NSUInteger i = 0; i < matrix.count; i++) {
                     NSDictionary *color = matrix[i];
-                    colors[i] = (keyrox_color_t){[color[@"r"] unsignedCharValue], [color[@"g"] unsignedCharValue],
-                                                 [color[@"b"] unsignedCharValue], 255};
+                    int r, g, b;
+                    if (![color isKindOfClass:[NSDictionary class]] ||
+                        !KRReadInteger(color[@"r"], 0, 255, &r) ||
+                        !KRReadInteger(color[@"g"], 0, 255, &g) ||
+                        !KRReadInteger(color[@"b"], 0, 255, &b)) { valid = NO; break; }
+                    colors[i] = (keyrox_color_t){(uint8_t)r, (uint8_t)g, (uint8_t)b, 255};
                 }
-                result = keyrox_stream_matrix(dev, colors, KEYROX_TKL_KEY_COUNT);
+                if (valid) result = keyrox_stream_matrix(dev, colors, KEYROX_TKL_KEY_COUNT);
             }
         }
         else if ([action isEqualToString:@"setKeyRemap"]) {
-            int keyIdx = [dict[@"keyIndex"] intValue];
-            int targetCode = [dict[@"targetCode"] intValue];
-            keyrox_set_key_remap(dev, (uint8_t)keyIdx, (uint16_t)targetCode);
+            int keyIdx, targetCode;
+            if (KRReadInteger(dict[@"keyIndex"], 0, KEYROX_TKL_KEY_COUNT - 1, &keyIdx) &&
+                KRReadInteger(dict[@"targetCode"], 0, UINT16_MAX, &targetCode))
+                result = keyrox_set_key_remap(dev, (uint8_t)keyIdx, (uint16_t)targetCode);
         }
         else if ([action isEqualToString:@"resetRemap"]) {
-            keyrox_reset_remap(dev);
+            result = keyrox_reset_remap(dev);
         }
         else if ([action isEqualToString:@"resetMacro"]) {
-            keyrox_reset_macro(dev);
+            result = keyrox_reset_macro(dev);
         }
         else if ([action isEqualToString:@"resetLed"]) {
-            keyrox_set_mode(dev, KEYROX_MODE_WAVE, KEYROX_DIR_LEFT);
-            keyrox_set_brightness(dev, 4);
-            keyrox_set_speed(dev, 2);
-            keyrox_save_settings(dev);
+            result = keyrox_set_mode(dev, KEYROX_MODE_WAVE, KEYROX_DIR_LEFT);
+            if (result == 0) result = keyrox_set_brightness(dev, 4);
+            if (result == 0) result = keyrox_set_speed(dev, 2);
+            if (result == 0) result = keyrox_save_settings(dev);
         }
         else if ([action isEqualToString:@"resetLedCustom"] || [action isEqualToString:@"restoreDefaultModes"]) {
             result = keyrox_restore_default_modes(dev);
@@ -620,19 +631,21 @@
             if (result == 0) result = keyrox_set_brightness(dev, 4);
         }
         else if ([action isEqualToString:@"restoreDefaults"]) {
-            keyrox_restore_default_modes(dev);
-            keyrox_set_profile(dev, 0);
-            keyrox_reset_remap(dev);
-            keyrox_reset_macro(dev);
-            keyrox_save_settings(dev);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self sendJSEvent:@"onToastMessage" data:@{@"message": @"⚙️ Заводские настройки клавиатуры полностью восстановлены!"}];
-            });
+            result = keyrox_restore_default_modes(dev);
+            if (result == 0) result = keyrox_set_profile(dev, 0);
+            if (result == 0) result = keyrox_reset_remap(dev);
+            if (result == 0) result = keyrox_reset_macro(dev);
+            if (result == 0) result = keyrox_save_settings(dev);
         }
 
-        if (result != 0) {
+        if (dict[@"requestId"]) {
+            BOOL accepted = result == 0;
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self sendJSEvent:@"onToastMessage" data:@{@"message": @"Клавиатура не подтвердила изменение"}];
+                [self sendJSEvent:@"onHardwareResult" data:@{@"requestId": dict[@"requestId"], @"accepted": @(accepted)}];
+            });
+        } else if (result != 0) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self sendJSEvent:@"onToastMessage" data:@{@"message": @"Клавиатура не подтвердила изменение; возможны частичные изменения"}];
             });
         }
         if (![action isEqualToString:@"getStatus"]) [self checkDeviceStatus];

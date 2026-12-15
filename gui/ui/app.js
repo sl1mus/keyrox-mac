@@ -93,6 +93,27 @@
     }
   }
 
+  // Track requested writes until the native transport reports a result.
+  let hardwareRequestId = 0;
+  const pendingHardwareRequests = new Map();
+  function requestHardwareChange(payload, onAccepted) {
+    const requestId = ++hardwareRequestId;
+    const timeout = setTimeout(() => {
+      pendingHardwareRequests.delete(requestId);
+      showToast('Нет ответа: состояние устройства неизвестно');
+    }, 15000);
+    pendingHardwareRequests.set(requestId, { timeout, onAccepted });
+    sendToNative({ ...payload, requestId });
+  }
+  window.onHardwareResult = function(result) {
+    const pending = result && pendingHardwareRequests.get(result.requestId);
+    if (!pending) return;
+    clearTimeout(pending.timeout);
+    pendingHardwareRequests.delete(result.requestId);
+    if (result.accepted === true) pending.onAccepted();
+    else showToast('Команда не завершена; возможны частичные изменения');
+  };
+
   // Toast Helper
   function showToast(msg) {
     const toast = document.getElementById('toast-notification');
@@ -552,43 +573,46 @@
       label = 'Отключена (Disabled)';
     }
 
-    state.remaps.set(k.idx, { type: state.activeRemapType, label, code: targetCode });
-    sendToNative({
-      action: 'setKeyRemap',
-      keyIndex: k.idx,
-      targetCode: targetCode
+    const profile = state.currentProfile;
+    const remap = { type: state.activeRemapType, label, code: targetCode };
+    requestHardwareChange({ action: 'setKeyRemap', keyIndex: k.idx, targetCode }, () => {
+      if (state.currentProfile === profile) {
+        state.remaps.set(k.idx, remap);
+        updateRemapList();
+      }
+      showToast('Команда переназначения отправлена');
     });
-
-    updateRemapList();
-    showToast(`Клавиша ${k.name} переназначена: ${label}`);
   });
 
   document.getElementById('btn-reset-key')?.addEventListener('click', () => {
     if (!state.activeRemapKey) return;
     const k = state.activeRemapKey;
-    state.remaps.delete(k.idx);
-    sendToNative({
-      action: 'setKeyRemap',
-      keyIndex: k.idx,
-      targetCode: k.val
+    const profile = state.currentProfile;
+    requestHardwareChange({ action: 'setKeyRemap', keyIndex: k.idx, targetCode: k.val }, () => {
+      if (state.currentProfile === profile) {
+        state.remaps.delete(k.idx);
+        updateRemapList();
+      }
+      showToast('Команда сброса клавиши отправлена');
     });
-    updateRemapList();
-    showToast(`Клавиша ${k.name} сброшена по умолчанию`);
   });
 
   document.getElementById('btn-reset-all-remaps')?.addEventListener('click', () => {
     if (confirm('Сбросить все переназначения клавиш в текущем профиле?')) {
-      state.remaps.clear();
-      sendToNative({ action: 'resetRemap' });
-      updateRemapList();
-      showToast('Все переназначения сброшены');
+      const profile = state.currentProfile;
+      requestHardwareChange({ action: 'resetRemap' }, () => {
+        if (state.currentProfile === profile) {
+          state.remaps.clear();
+          updateRemapList();
+        }
+        showToast('Команда сброса переназначений отправлена');
+      });
     }
   });
 
   document.getElementById('btn-reset-macros')?.addEventListener('click', () => {
     if (confirm('Очистить все сохраненные макросы?')) {
-      sendToNative({ action: 'resetMacro' });
-      showToast('Макросы очищены');
+      requestHardwareChange({ action: 'resetMacro' }, () => showToast('Команда очистки макросов отправлена'));
     }
   });
 
@@ -697,34 +721,31 @@
   // 9. Settings Tab Controls
   document.getElementById('btn-restore-defaults')?.addEventListener('click', () => {
     if (confirm('Сбросить все настройки клавиатуры до заводских по умолчанию?')) {
-      sendToNative({ action: 'restoreDefaults' });
-      document.querySelectorAll('.keycap').forEach(el => el.style.backgroundColor = '');
-      clearSelection();
-      state.remaps.clear();
-      updateRemapList();
-      showToast('Заводские настройки восстановлены');
+      requestHardwareChange({ action: 'restoreDefaults' }, () => {
+        state.keyCustomColors.clear();
+        document.querySelectorAll('.keycap').forEach(el => el.style.backgroundColor = '');
+        clearSelection();
+        state.remaps.clear();
+        updateRemapList();
+        showToast('Команды восстановления отправлены; сохранение не проверено');
+      });
     }
   });
 
   document.getElementById('btn-reset-led')?.addEventListener('click', () => {
-    sendToNative({ action: 'resetLed' });
-    if (modeSelect) modeSelect.value = "1";
-    if (sliderBrightness) sliderBrightness.value = 4;
-    if (sliderSpeed) sliderSpeed.value = 2;
-    if (valBrightness) valBrightness.textContent = '4 / 4';
-    if (valSpeed) valSpeed.textContent = '2 / 4';
-    showToast('Световые эффекты сброшены на Wave');
+    requestHardwareChange({ action: 'resetLed' }, () => showToast('Команды сброса подсветки отправлены'));
   });
 
   document.getElementById('btn-reset-led-custom')?.addEventListener('click', () => {
-    state.keyCustomColors.clear();
-    document.querySelectorAll('.keycap').forEach(el => el.style.backgroundColor = '');
-    sendToNative({ action: 'resetLedCustom' });
+    requestHardwareChange({ action: 'resetLedCustom' }, () => {
+      state.keyCustomColors.clear();
+      document.querySelectorAll('.keycap').forEach(el => el.style.backgroundColor = '');
+      showToast('Команды сброса подсветки отправлены');
+    });
   });
 
   document.getElementById('btn-reset-macro-settings')?.addEventListener('click', () => {
-    sendToNative({ action: 'resetMacro' });
-    showToast('Макросы очищены');
+    requestHardwareChange({ action: 'resetMacro' }, () => showToast('Команда очистки макросов отправлена'));
   });
 
   // Backup & File Export/Import

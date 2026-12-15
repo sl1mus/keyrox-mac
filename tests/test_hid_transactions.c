@@ -1,0 +1,139 @@
+/* Exercise the actual high-level implementation with an instrumented transport.
+ * No USB calls, preference writes, or hardware are needed by these cases. */
+#define KEYROX_TEST_TRANSPORT 1
+#include "../keyrox_hid.c"
+#include <assert.h>
+
+static int held, acquired, released, calls, fail_at, deny_lock, corrupt_readback;
+static uint8_t active_effect, parameters[9];
+static keyrox_device_t fake_device;
+static CFMutableDictionaryRef preferences;
+static int save_backlight_data(CFStringRef key, CFDataRef data) {
+    assert(held && preferences);
+    if (data) CFDictionarySetValue(preferences, key, data);
+    else CFDictionaryRemoveValue(preferences, key);
+    return 0;
+}
+static CFDataRef copy_backlight_data(CFStringRef key) {
+    assert(held && preferences);
+    CFDataRef value = (CFDataRef)CFDictionaryGetValue(preferences, key);
+    return value ? (CFDataRef)CFRetain(value) : NULL;
+}
+static void reset_counts(void) {
+    assert(!held);
+    acquired = released = calls = fail_at = deny_lock = corrupt_readback = 0;
+}
+static void reset_mock(void) {
+    reset_counts();
+    if (preferences) CFDictionaryRemoveAllValues(preferences);
+    active_effect = 0;
+    const uint8_t initial[9] = {127, 255, 0x32, 1, 2, 3, 4, 5, 6};
+    memcpy(parameters, initial, sizeof(parameters));
+}
+static int lock_transport(void) {
+    assert(!held);
+    if (deny_lock) return -1;
+    held = 1; ++acquired; return 42;
+}
+static void unlock_transport(int fd) {
+    assert(fd == 42 && held);
+    held = 0; ++released;
+}
+static int send_packet_unlocked(keyrox_device_t *dev, const keyrox_packet_t *pkt) {
+    assert(held && dev == &fake_device);
+    if (++calls == fail_at) return -1;
+    if (pkt->cmd == KEYROX_CMD_EFFECT) active_effect = pkt->data[0];
+    else if (pkt->cmd == KEYROX_CMD_CUSTOM_LED) {
+        assert(pkt->len == sizeof(parameters));
+        memcpy(parameters, pkt->data, sizeof(parameters));
+    }
+    return 0;
+}
+static int read_packet_unlocked(keyrox_device_t *dev, uint8_t cmd, uint8_t subcmd,
+                                uint32_t offset, void *out_buf, uint16_t req_len) {
+    (void)subcmd; (void)offset;
+    assert(held && dev == &fake_device);
+    if (++calls == fail_at) return -1;
+    if (cmd == KEYROX_CMD_EFFECT) {
+        assert(req_len == 1); *(uint8_t *)out_buf = active_effect;
+    } else {
+        assert(cmd == KEYROX_CMD_CUSTOM_LED && req_len == sizeof(parameters));
+        memcpy(out_buf, parameters, req_len);
+        if (corrupt_readback && calls >= 4) ((uint8_t *)out_buf)[0] ^= 1;
+    }
+    return 0;
+}
+static void balanced(void) { assert(!held && acquired == 1 && released == 1); }
+int main(void) {
+    preferences = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    assert(preferences);
+    fake_device.device = (IOHIDDeviceRef)&fake_device; /* Never dereferenced by mocked transport. */
+    reset_mock();
+    assert(keyrox_set_brightness(&fake_device, 2) == 0);
+    assert(calls == 4 && parameters[0] == 64 && parameters[2] == 0x32);
+    balanced();
+    for (int step = 1; step <= 4; ++step) {
+        reset_mock(); fail_at = step;
+        assert(keyrox_set_brightness(&fake_device, 2) != 0 && calls == step);
+        balanced();
+    }
+    reset_mock(); corrupt_readback = 1;
+    assert(keyrox_set_brightness(&fake_device, 2) != 0);
+    balanced();
+    reset_mock(); deny_lock = 1;
+    assert(keyrox_set_brightness(&fake_device, 2) != 0 && calls == 0 && !held);
+    reset_mock();
+    assert(keyrox_set_speed(&fake_device, 4) == 0 && parameters[2] == 0x34);
+    balanced();
+    reset_mock();
+    assert(keyrox_set_direction(&fake_device, KEYROX_DIR_RIGHT) == 0 && parameters[2] == 0x02);
+    balanced();
+    reset_mock();
+    assert(keyrox_set_mode(&fake_device, KEYROX_MODE_CONST, KEYROX_DIR_LEFT) == 0 && active_effect == 1);
+    balanced();
+    reset_mock();
+    assert(keyrox_set_color(&fake_device, 9, 8, 7) == 0);
+    assert(active_effect == 1 && parameters[0] == 127 && parameters[3] == 9);
+    balanced();
+    reset_mock();
+    assert(keyrox_set_key_color(&fake_device, 0, 1, 2, 3) != 0);
+    assert(keyrox_set_key_remap(&fake_device, KEYROX_TKL_KEY_COUNT, 0) != 0 && calls == 0);
+    reset_mock();
+    assert(keyrox_get_status(&fake_device, NULL, NULL, NULL, NULL, NULL, 0) == 0);
+    balanced();
+    puts("PASS: HID transaction ownership, failures, readback and input bounds");
+    reset_mock(); fail_at = 3;
+    assert(keyrox_sync_display_brightness(&fake_device, true) != 0);
+    assert(parameters[0] == 127 && CFDictionaryGetCount(preferences) == 1);
+    balanced();
+    reset_counts();
+    assert(keyrox_sync_display_brightness(&fake_device, true) == 0);
+    assert(calls == 4 && parameters[0] == 32);
+    balanced();
+    reset_counts();
+    assert(keyrox_sync_display_brightness(&fake_device, true) == 0 && calls == 2);
+    balanced();
+    reset_counts();
+    assert(keyrox_sync_display_brightness(&fake_device, false) == 0);
+    assert(parameters[0] == 127 && CFDictionaryGetCount(preferences) == 0);
+    balanced();
+    reset_mock(); corrupt_readback = 1;
+    assert(keyrox_sync_display_brightness(&fake_device, true) != 0 && parameters[0] == 32);
+    balanced();
+    reset_counts();
+    assert(keyrox_sync_display_brightness(&fake_device, true) == 0 && calls == 2);
+    balanced();
+    reset_counts();
+    parameters[0] = 96;
+    assert(keyrox_sync_display_brightness(&fake_device, false) == 0 && parameters[0] == 96);
+    assert(CFDictionaryGetCount(preferences) == 0);
+    balanced();
+    reset_mock(); parameters[0] = 0;
+    assert(keyrox_sync_display_brightness(&fake_device, true) == 0 && parameters[0] == 0);
+    assert(CFDictionaryGetCount(preferences) == 0);
+    balanced();
+    CFRelease(preferences);
+    puts("PASS: dimming retry after failed write/readback, restore, user change and already-off state");
+    return 0;
+}

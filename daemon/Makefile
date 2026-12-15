@@ -13,7 +13,7 @@ universal:
 	$(MAKE) clean
 	$(MAKE) ARCH_FLAGS="-arch arm64 -arch x86_64"
 
-$(TARGET): $(SRCS)
+$(TARGET): $(SRCS) ../keyrox_proto.h ../keyrox_hid.h ../keyrox_keys.h ../keyrox_reset.h
 	$(CC) $(ARCH_FLAGS) $(CFLAGS) -I.. $(FRAMEWORKS) $(SRCS) -o $(TARGET)
 
 clean:

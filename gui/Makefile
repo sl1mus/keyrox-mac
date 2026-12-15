@@ -21,7 +21,7 @@ universal:
 	$(MAKE) clean
 	$(MAKE) ARCH_FLAGS="-arch arm64 -arch x86_64"
 
-$(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) Info.plist
+$(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) ../daemon/keyrox-watchdog.m ../daemon/io.github.sl1mus.keyrox-watchdog.plist ../keyrox_proto.h ../keyrox_hid.h ../keyrox_keys.h ../keyrox_reset.h src/AppDelegate.h src/KeyroxValidation.h Info.plist ui/index.html ui/style.css ui/app.js ui/keys.js $(wildcard assets/*)
 	@echo "===> Creating App Bundle structure..."
 	@mkdir -p $(MACOS_DIR) $(RESOURCES_DIR)/ui/assets
 	@echo "===> Compiling Mach-O executable..."
@@ -40,6 +40,7 @@ $(APP_BUNDLE): $(C_SRCS) $(OBJC_SRCS) Info.plist
 	@cp -R assets/* $(RESOURCES_DIR)/ui/assets/
 	@echo "===> Signing Bundle (ad-hoc)..."
 	@codesign --force --deep --sign - $(APP_BUNDLE)
+	@touch $(APP_BUNDLE)
 	@echo "===> Successfully built $(APP_BUNDLE)!"
 
 package: universal

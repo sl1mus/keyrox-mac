@@ -1,5 +1,6 @@
 #include "keyrox_hid.h"
 #include "keyrox_reset.h"
+#include "keyrox_parse.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,33 +38,6 @@ static void print_modes(void) {
         if (i == KEYROX_MODE_OFF || keyrox_mode_to_wire((keyrox_mode_t)i) >= 0)
             printf("  %2d: %s\n", i, keyrox_mode_to_string((keyrox_mode_t)i));
     }
-}
-
-static int parse_color(const char *str, uint8_t *r, uint8_t *g, uint8_t *b) {
-    if (!str || !r || !g || !b) return -1;
-    if (str[0] == '#') str++;
-
-    if (strlen(str) == 6) {
-        unsigned int ri, gi, bi;
-        if (sscanf(str, "%02x%02x%02x", &ri, &gi, &bi) == 3) {
-            *r = (uint8_t)ri;
-            *g = (uint8_t)gi;
-            *b = (uint8_t)bi;
-            return 0;
-        }
-    }
-
-    int ri, gi, bi;
-    if (sscanf(str, "%d,%d,%d", &ri, &gi, &bi) == 3) {
-        if (ri >= 0 && ri <= 255 && gi >= 0 && gi <= 255 && bi >= 0 && bi <= 255) {
-            *r = (uint8_t)ri;
-            *g = (uint8_t)gi;
-            *b = (uint8_t)bi;
-            return 0;
-        }
-    }
-
-    return -1;
 }
 
 int main(int argc, char *argv[]) {
@@ -241,8 +215,8 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "[-] Missing brightness level (0..4)\n");
             rc = 1;
         } else {
-            int level = atoi(argv[2]);
-            if (level < 0 || level > 4) {
+            int level;
+            if (keyrox_parse_uint(argv[2], 0, 4, &level) != 0) {
                 fprintf(stderr, "[-] Invalid brightness level (must be 0..4)\n");
                 rc = 1;
             } else {
@@ -260,8 +234,8 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "[-] Missing speed level (0..4)\n");
             rc = 1;
         } else {
-            int spd = atoi(argv[2]);
-            if (spd < 0 || spd > 4) {
+            int spd;
+            if (keyrox_parse_uint(argv[2], 0, 4, &spd) != 0) {
                 fprintf(stderr, "[-] Invalid speed level (must be 0..4)\n");
                 rc = 1;
             } else {
@@ -280,7 +254,7 @@ int main(int argc, char *argv[]) {
             rc = 1;
         } else {
             uint8_t r, g, b;
-            if (parse_color(argv[2], &r, &g, &b) != 0) {
+            if (keyrox_parse_color(argv[2], &r, &g, &b) != 0) {
                 fprintf(stderr, "[-] Invalid color format: '%s'. Use #RRGGBB or R,G,B\n", argv[2]);
                 rc = 1;
             } else {
@@ -304,13 +278,13 @@ int main(int argc, char *argv[]) {
                 rc = 1;
             } else {
                 uint8_t fg_r, fg_g, fg_b, bg_r = 0, bg_g = 0, bg_b = 0;
-                if (parse_color(argv[3], &fg_r, &fg_g, &fg_b) != 0) {
+                if (keyrox_parse_color(argv[3], &fg_r, &fg_g, &fg_b) != 0) {
                     fprintf(stderr, "[-] Invalid foreground color: '%s'\n", argv[3]);
                     rc = 1;
+                } else if (argc >= 5 && keyrox_parse_color(argv[4], &bg_r, &bg_g, &bg_b) != 0) {
+                    fprintf(stderr, "[-] Invalid background color: '%s'\n", argv[4]);
+                    rc = 1;
                 } else {
-                    if (argc >= 5) {
-                        parse_color(argv[4], &bg_r, &bg_g, &bg_b);
-                    }
                     printf("[*] Setting color for mode %s (%d) to #%02X%02X%02X...\n",
                            keyrox_mode_to_string((keyrox_mode_t)mode_idx), mode_idx, fg_r, fg_g, fg_b);
                     if (keyrox_set_mode_colors(dev, (keyrox_mode_t)mode_idx, fg_r, fg_g, fg_b, bg_r, bg_g, bg_b) == 0) {
@@ -335,8 +309,8 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "[-] Missing profile number (1..5)\n");
             rc = 1;
         } else {
-            int prof = atoi(argv[2]);
-            if (prof < 1 || prof > 5) {
+            int prof;
+            if (keyrox_parse_uint(argv[2], 1, 5, &prof) != 0) {
                 fprintf(stderr, "[-] Invalid profile number (must be 1..5)\n");
                 rc = 1;
             } else {
@@ -368,7 +342,7 @@ int main(int argc, char *argv[]) {
     } else if (strcmp(cmd, "save") == 0) {
         printf("[*] Committing settings to keyboard Flash/EEPROM...\n");
         if (keyrox_save_settings(dev) == 0) {
-            printf("[+] Settings committed to persistent memory\n");
+            printf("[+] Save command sent (persistence not independently verified)\n");
         } else {
             fprintf(stderr, "[-] Failed to commit settings\n");
             rc = 1;

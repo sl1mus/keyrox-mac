@@ -23,11 +23,19 @@ test:
 	@mkdir -p tests
 	$(CC) $(CFLAGS) -I. tests/test_proto.c keyrox_proto.c -o tests/test_proto
 	@./tests/test_proto
+	$(CC) $(CFLAGS) -I. tests/test_parse.c -o tests/test_parse
+	@./tests/test_parse
+	$(CC) $(OBJCFLAGS) -I. tests/test_gui_validation.m -framework Foundation -framework CoreFoundation -o tests/test_gui_validation
+	@./tests/test_gui_validation
+	$(CC) $(CFLAGS) -I. tests/test_hid_transactions.c keyrox_proto.c -framework IOKit -framework CoreFoundation -o tests/test_hid_transactions
+	@./tests/test_hid_transactions
 	$(CC) $(OBJCFLAGS) -I. tests/test_watchdog.m keyrox_reset.m keyrox_hid.c keyrox_proto.c $(LDFLAGS) -framework AppKit -framework CoreGraphics -o tests/test_watchdog
 	@./tests/test_watchdog
 
 $(TARGET): $(OBJ)
 	$(CC) $(OBJ) $(LDFLAGS) -o $@
+
+$(OBJ): keyrox_proto.h keyrox_hid.h keyrox_keys.h keyrox_reset.h keyrox_parse.h
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -40,7 +48,7 @@ universal:
 	$(MAKE) -C daemon universal
 
 clean:
-	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog
+	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation
 	$(MAKE) -C daemon clean
 	$(MAKE) -C gui clean
 
