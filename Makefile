@@ -4,7 +4,7 @@ OBJCFLAGS ?= -O2 -Wall -Wextra -fobjc-arc
 LDFLAGS ?= -framework IOKit -framework CoreFoundation -framework IOUSBHost -framework Foundation
 
 C_SRC = main.c keyrox_hid.c keyrox_proto.c
-OBJC_SRC = keyrox_reset.m
+OBJC_SRC = keyrox_reset.m keyrox_service.m
 OBJ = $(C_SRC:.c=.o) $(OBJC_SRC:.m=.o)
 TARGET = keyrox-ctl
 
@@ -27,6 +27,8 @@ test:
 	@./tests/test_parse
 	$(CC) $(CFLAGS) -I. tests/test_recovery.c -o tests/test_recovery
 	@./tests/test_recovery
+	$(CC) $(OBJCFLAGS) -I. tests/test_service.m -framework Foundation -o tests/test_service
+	@./tests/test_service
 	$(CC) $(OBJCFLAGS) -I. tests/test_gui_validation.m -framework Foundation -framework CoreFoundation -o tests/test_gui_validation
 	@./tests/test_gui_validation
 	$(CC) $(CFLAGS) -I. tests/test_hid_transactions.c keyrox_proto.c -framework IOKit -framework CoreFoundation -o tests/test_hid_transactions
@@ -37,7 +39,7 @@ test:
 $(TARGET): $(OBJ)
 	$(CC) $(OBJ) $(LDFLAGS) -o $@
 
-$(OBJ): keyrox_proto.h keyrox_hid.h keyrox_keys.h keyrox_reset.h keyrox_parse.h keyrox_transport_internal.h keyrox_recovery.h
+$(OBJ): keyrox_proto.h keyrox_hid.h keyrox_keys.h keyrox_reset.h keyrox_parse.h keyrox_transport_internal.h keyrox_recovery.h keyrox_service.h
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -50,7 +52,7 @@ universal:
 	$(MAKE) -C daemon universal
 
 clean:
-	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation tests/test_recovery
+	rm -f $(OBJ) $(TARGET) tests/test_proto tests/test_watchdog tests/test_hid_transactions tests/test_parse tests/test_gui_validation tests/test_recovery tests/test_service
 	$(MAKE) -C daemon clean
 	$(MAKE) -C gui clean
 
